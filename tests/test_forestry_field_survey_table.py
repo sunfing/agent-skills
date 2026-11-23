@@ -10,7 +10,7 @@ class SurveyTests(unittest.TestCase):
   self.assertEqual([r[i] for i in [9,10,11,12,13,14,16,17]],['经济林林地','集体','重点公益林','Ⅱ','果树林','天然','杏','近熟林'])
   self.assertFalse(any(x.startswith('Untranslated') for x in w))
  def test_all_forest_groups_and_names(self):
-  groups=[(range(111,118),'防护林林地'),(range(121,128),'特用林林地'),(range(231,234),'用材林林地'),([240],'薪炭林林地'),([242],'能源林林地'),(range(251,256),'经济林林地')]
+  groups=[(range(111,118),'防护林林地'),(range(121,128),'特用林林地'),(range(231,234),'用材林林地'),([240],'能源林林地'),(range(251,256),'经济林林地')]
   for codes,typ in groups:
    for code in codes:
     with self.subTest(code=code):
@@ -18,7 +18,18 @@ class SurveyTests(unittest.TestCase):
       rows,w=m.prepare(['序号','面积','LIN_ZHONG'],[['1',.1,v]])
       self.assertEqual(rows[0][9],typ)
       self.assertFalse(any('Untranslated LIN_ZHONG' in x for x in w))
-  self.assertEqual(m.CODE_FIELDS['LIN_ZHONG']['entry_sources']['242'],'confirmed-template')
+  headers=['序号','面积','LIN_ZHONG']
+  source_values=['111','水源林','112','水保林','233','用材林','241','242']
+  raw=[[str(i),.1,value] for i,value in enumerate(source_values,1)]
+  rows,warnings=m.prepare(headers,raw)
+  self.assertEqual([row[13] for row in rows],['水源涵养林','水源涵养林','水土保持林','水土保持林','一般用材林','用材林','241','242'])
+  self.assertEqual([row[9] for row in rows[-2:]],['能源林林地']*2)
+  self.assertTrue(any('LIN_ZHONG 242 requires source confirmation' in warning for warning in warnings))
+  self.assertEqual(m.dictionary_coverage(headers,raw)['LIN_ZHONG']['requires_source_confirmation'],['241','242'])
+  rows,warnings=m.prepare(headers,raw,forest_dictionary='monitoring-2022')
+  self.assertEqual([row[13] for row in rows[-2:]],['油料能源林','木质能源林'])
+  self.assertFalse(any('LIN_ZHONG' in warning for warning in warnings))
+  self.assertEqual(m.dictionary_coverage(headers,raw,forest_dictionary='monitoring-2022')['LIN_ZHONG']['requires_source_confirmation'],[])
  def test_soil_confirmation_and_coverage(self):
   h=['序号','面积','TU_RANG_LX','YOU_SHI_SZ','SEN_LIN_LB']
   raw=[['01',.1,'122','706001','011'],['02',.1,'999','706000','11']]
@@ -55,8 +66,8 @@ class SurveyTests(unittest.TestCase):
  def test_mapping_sort_and_unknowns(self):
   h=['序号','面积','LIN_BAN','XIAO_BAN','LIN_ZHONG','YOU_SHI_SZ','TU_RANG_LX','PINGJUN_SG','PO_DU','塔号']
   rows,w=m.prepare(h,[['02',.1,'0327','00004','242','410001','122',0,9,'T2'],['01',.2,'0327','00003','111','200000','122',None,4,'T1']])
-  self.assertEqual(rows[0][6],'01');self.assertEqual(rows[0][13],'水源林');self.assertEqual(rows[0][16],'油松')
-  self.assertEqual(rows[1][4:6],['0327','00004']);self.assertEqual(rows[1][13],'能源林');self.assertEqual(rows[1][16],'410001');self.assertEqual(rows[1][27],'122')
+  self.assertEqual(rows[0][6],'01');self.assertEqual(rows[0][13],'水源涵养林');self.assertEqual(rows[0][16],'油松')
+  self.assertEqual(rows[1][4:6],['0327','00004']);self.assertEqual(rows[1][13],'242');self.assertEqual(rows[1][16],'410001');self.assertEqual(rows[1][27],'122')
   self.assertEqual(rows[1][18],0);self.assertIsNone(rows[0][18]);self.assertEqual(rows[1][26],9)
   for i in (0,1,2,22,23,29,30,31):self.assertIsNone(rows[1][i])
  def test_unknown_forest_type_stays_code(self):

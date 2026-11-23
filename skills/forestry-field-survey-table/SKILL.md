@@ -28,7 +28,7 @@ python "<skill-root>/scripts/forestry_field_survey_table.py" "D:/项目/调查_�
 
 标题按“项目全称 使用林地性质 表名”生成。`--project-name` 未提供时使用通用标题“建设项目”，并在 warning 中提醒；不从目录名猜测项目名称。
 
-可选参数：`--project-name`、`--sheet`、`--id-field`、`--area-field`、`--city`、`--county`、`--township`、`--soil-dictionary revision-reference`、`--output`、`--check-only`。多工作表必须指定 `--sheet`；默认编号字段为 `序号`，面积字段为 `面积`。`--check-only` 使用 Excel 和系统临时目录检查，不生成成果。
+可选参数：`--project-name`、`--sheet`、`--id-field`、`--area-field`、`--city`、`--county`、`--township`、`--soil-dictionary revision-reference`、`--forest-dictionary monitoring-2022`、`--output`、`--check-only`。多工作表必须指定 `--sheet`；默认编号字段为 `序号`，面积字段为 `面积`。`--check-only` 使用 Excel 和系统临时目录检查，不生成成果。
 
 默认输出源文件同级目录，末尾 `_初表` 换成 `_外调.xlsx`；已有输出拒绝覆盖。源文件先计算 SHA-256，处理和 Excel 重开验证后再次核对，源文件发生变化则停止发布。
 

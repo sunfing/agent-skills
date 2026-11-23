@@ -33,6 +33,6 @@ Processing stops if the source changes or is locked; it does not force Excel to 
 
 ## Updates and detailed rules
 
-Update the complete Skill through the original installer and preserve project workbooks. Older inputs need confirmed manual migration to the current template.
+Update the complete Skill through the original installer and preserve project workbooks. Older inputs need confirmed manual migration to the current template. In the new template, 林地类型 controls the 林种 dropdown. Review the existing 林种 after changing 林地类型. Report generation preserves the validation rules in the supplied input sheet.
 
 See the [execution rules](../../skills/forestry-survey-summary-tables/SKILL.md) for exact fields, classification boundaries, and acceptance requirements, and the [project configuration](../../skills/forestry-survey-summary-tables/references/project-rules.md) for configuration details.

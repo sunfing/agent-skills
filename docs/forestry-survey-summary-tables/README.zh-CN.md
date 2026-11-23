@@ -33,6 +33,6 @@ python "<skill-root>/scripts/summary_tables.py" "D:/项目/调查表.xlsx" --con
 
 ## 更新与详细规则
 
-通过原安装工具更新完整 Skill 文件夹，保留项目工作簿。旧版输入须先核实并整理到当前模板，不能靠升级自动迁移。
+通过原安装工具更新完整 Skill 文件夹，保留项目工作簿。旧版输入须先核实并整理到当前模板。新版模板的“林种”下拉随“林地类型”联动，调整类型后应复核原林种。报告重建保留源内业表的校验规则。
 
 完整字段、分类边界和验收要求见 [执行规则](../../skills/forestry-survey-summary-tables/SKILL.md)；配置字段见 [项目配置](../../skills/forestry-survey-summary-tables/references/project-rules.md)。

@@ -18,9 +18,14 @@ CODE_FIELDS = DICTIONARY['fields']
 MAPS = {field: {key: spec.get('display', {}).get(key, name) for key, name in spec['codes'].items()}
         for field, spec in CODE_FIELDS.items() if spec['usage'] == 'automatic'}
 LAND_TYPES = dict(DICTIONARY['land_type_names'])
-for key, land_type in CODE_FIELDS['LIN_ZHONG']['land_types'].items():
-    LAND_TYPES[CODE_FIELDS['LIN_ZHONG']['codes'][key]] = land_type
-    LAND_TYPES[MAPS['LIN_ZHONG'][key]] = land_type
+FOREST_SPEC = CODE_FIELDS['LIN_ZHONG']
+ENERGY_CODES = FOREST_SPEC['energy_codes']
+ENERGY_SOURCE = FOREST_SPEC['energy_source']
+for key, land_type in FOREST_SPEC['land_types'].items():
+    LAND_TYPES[FOREST_SPEC['codes'][key]] = land_type
+for value in (*ENERGY_CODES, *ENERGY_CODES.values()):
+    LAND_TYPES[value] = LAND_TYPES['能源林']
+MAPS['LIN_ZHONG'].update(FOREST_SPEC['aliases'])
 SHRUB_NAMES = {"灌木林地", "一般灌木林地", "特殊灌木林地", "国家特别规定灌木林地"}
 FIELDS = {0: "市", 1: "县", 2: "乡", 3: "ZLDWMC", 4: "LIN_BAN", 5: "XIAO_BAN", 6: "序号", 7: "面积", 8: "DLMC", 10: "LD_QS", 11: "SEN_LIN_LB", 12: "BH_DJ", 13: "LIN_ZHONG", 14: "QI_YUAN", 15: "STQWMC", 16: "YOU_SHI_SZ", 17: "LING_ZU", 18: "PINGJUN_SG", 19: "PINGJUN_XJ", 20: "YU_BI_DU", 21: "MEI_GQ_XJ", 24: "PO_XIANG", 25: "PO_WEI", 26: "PO_DU", 27: "TU_RANG_LX", 28: "TU_CENG_HD"}
 NUMERIC = {18, 19, 20, 21, 26, 28}
@@ -53,12 +58,17 @@ def number(v, field):
         raise ValueError(f"Invalid {field}: {v}")
     return float(n)
 
-def prepare(headers, source_rows, *, area_field="面积", id_field="序号", city=None, county=None, township=None, soil_dictionary=None):
+def prepare(headers, source_rows, *, area_field="面积", id_field="序号", city=None, county=None, township=None,
+            soil_dictionary=None, forest_dictionary=None):
     if soil_dictionary not in (None, 'revision-reference'):
         raise ValueError('Unsupported soil dictionary')
+    if forest_dictionary not in (None, ENERGY_SOURCE):
+        raise ValueError('Unsupported forest dictionary')
     maps = dict(MAPS)
     if soil_dictionary:
         maps['TU_RANG_LX'] = CODE_FIELDS['TU_RANG_LX']['codes']
+    if forest_dictionary:
+        maps['LIN_ZHONG'] = {**maps['LIN_ZHONG'], **ENERGY_CODES}
     headers = [normalize_header(h) for h in headers]
     area_field = normalize_header(area_field)
     id_field = normalize_header(id_field)
@@ -92,6 +102,8 @@ def prepare(headers, source_rows, *, area_field="面积", id_field="序号", cit
             elif field in maps:
                 raw = code(v)
                 row[col] = maps[field].get(raw, raw)
+                if field == 'LIN_ZHONG' and raw in ENERGY_CODES and not forest_dictionary:
+                    warnings.add(f"LIN_ZHONG {raw} requires source confirmation ({ENERGY_SOURCE}); code retained")
                 if raw not in maps[field] and raw not in maps[field].values() and raw not in CODE_FIELDS[field]['codes'].values() and not (field == "LIN_ZHONG" and raw in LAND_TYPES):
                     warnings.add(f"Untranslated {field}: {raw}")
             else:
@@ -133,7 +145,7 @@ def default_output(source):
     return source.with_name((stem[:-3] if stem.endswith("_初表") else stem) + "_外调.xlsx")
 
 
-def dictionary_coverage(headers, rows, soil_dictionary=None):
+def dictionary_coverage(headers, rows, soil_dictionary=None, forest_dictionary=None):
     """Report known-but-gated values separately from absent dictionary entries."""
     result = {}
     for index, field in enumerate(map(normalize_header, headers)):
@@ -142,9 +154,12 @@ def dictionary_coverage(headers, rows, soil_dictionary=None):
         spec = CODE_FIELDS[field]
         values = {code(row[index]) for row in rows if index < len(row)} - {None, ''}
         known = set(spec['codes']) | set(spec['codes'].values()) | set(spec.get('display', {}).values())
-        if field == 'LIN_ZHONG':
-            known |= set(LAND_TYPES)
         gated = values & set(spec['codes']) if spec['usage'] == 'confirmed_soil' and not soil_dictionary else set()
+        if field == 'LIN_ZHONG':
+            known.update(LAND_TYPES)
+            known.update(FOREST_SPEC['aliases'])
+            if not forest_dictionary:
+                gated = values & ENERGY_CODES.keys()
         result[field] = {'recognized_values': sorted(values & known),
                          'requires_source_confirmation': sorted(gated),
                          'unknown_values': sorted(values - known),
@@ -194,6 +209,8 @@ def main():
     ap.add_argument("--project-name", help="Confirmed full project name for worksheet titles")
     ap.add_argument("--use-nature", choices=['临时', '永久'], required=True, help='Confirmed use nature')
     ap.add_argument("--soil-dictionary", choices=["revision-reference"], help="Enable bundled soil names only after source-version confirmation")
+    ap.add_argument("--forest-dictionary", choices=[ENERGY_SOURCE],
+                    help="Decode energy-forest subtypes after confirming the source uses this code table")
     ap.add_argument("--check-only", action="store_true")
     args = ap.parse_args()
     if os.name != "nt":
@@ -211,7 +228,9 @@ def main():
         raw = Path(tmp) / "source.json"
         excel({"mode": "read", "input": str(source), "sheet": args.sheet, "id_field": args.id_field, "result": str(raw)}, tmp)
         data = json.loads(raw.read_text(encoding="utf-8-sig"))
-        rows, warnings = prepare(data["headers"], data["rows"], area_field=args.area_field, id_field=args.id_field, city=args.city, county=args.county, township=args.township, soil_dictionary=args.soil_dictionary)
+        rows, warnings = prepare(data["headers"], data["rows"], area_field=args.area_field, id_field=args.id_field,
+                                 city=args.city, county=args.county, township=args.township,
+                                 soil_dictionary=args.soil_dictionary, forest_dictionary=args.forest_dictionary)
         headers = [normalize_header(h) for h in data['headers']]
         headers[headers.index(normalize_header(args.id_field))] = '_id'
         sheets = workflow_rows(headers, data['rows'], rows, args.use_nature)
@@ -230,7 +249,8 @@ def main():
             # Exclusive creation prevents racing an existing user workbook.
             with output.open("xb") as dest:
                 dest.write(staging.read_bytes())
-        print(json.dumps({"dictionary_version": DICTIONARY["dictionary_version"], "dictionary_coverage": dictionary_coverage(data['headers'], data['rows'], args.soil_dictionary), "records": len(rows), "area_ha": str(sum((Decimal(str(r[7])) for r in rows), Decimal(0))), "warnings": warnings, "output": None if args.check_only else str(output)}, ensure_ascii=False))
+        coverage = dictionary_coverage(data['headers'], data['rows'], args.soil_dictionary, args.forest_dictionary)
+        print(json.dumps({"dictionary_version": DICTIONARY["dictionary_version"], "dictionary_coverage": coverage, "records": len(rows), "area_ha": str(sum((Decimal(str(r[7])) for r in rows), Decimal(0))), "warnings": warnings, "output": None if args.check_only else str(output)}, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()
