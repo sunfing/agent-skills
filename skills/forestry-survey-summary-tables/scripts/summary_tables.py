@@ -3,6 +3,7 @@ import argparse
 from copy import deepcopy
 from decimal import Decimal
 import hashlib
+from itertools import groupby
 import json
 import math
 import os
@@ -16,14 +17,19 @@ from xml.dom import minidom
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT_NAMES = ['现状调查表', 'A.1'] + [f'B.{i}' for i in range(1, 8)]
+REPORT_NAMES = ['C.1', 'A.1'] + [f'B.{i}' for i in range(1, 8)]
 INPUT_NAMES = ['原始因子表', '外业调查表', '内业处理表']
-REPLACED_NAMES = set(REPORT_NAMES) | {'小班明细'} | {str(i) for i in range(1, 8)}
+REPLACED_NAMES = set(REPORT_NAMES) | {'现状调查表', '小班明细'} | {str(i) for i in range(1, 8)}
 NS = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-TYPES = ['防护林林地', '特用林林地', '用材林林地', '经济林林地', '能源林林地', '苗圃地', '其他林地']
-CLASSES = ['乔木林地', '竹林地', '国家特别规定灌木林地', '一般灌木林地', '疏林地', '未成林造林地', '苗圃地', '采伐迹地', '火烧迹地', '其他无立木林地']
+TYPES = ['防护林林地', '特用林林地', '用材林林地', '经济林林地', '薪炭林林地', '苗圃地', '其他林地']
+CLASSES = ['乔木林地', '竹林地', '国家特别规定灌木林地', '一般灌木林地', '疏林地', '未成林造林地', '苗圃地', '采伐迹地', '火烧迹地', '宜林地', '其他林地']
 FORESTS = ['国家级一级公益林', '国家级二级公益林', '国家级三级公益林', '省级公益林', '市县级公益林', '重点商品林', '一般商品林']
 ECO = ['自然保护区', '森林公园', '湿地公园', '风景名胜区']
+OWNERS = ['合计', '国有', '集体']
+AREA_FORMAT = '0.0000;-0.0000;;@'
+VOLUME_FORMAT = '0.0;-0.0;;@'
+COUNT_FORMAT = '0;-0;;@'
+C1_FIELDS = {'M3','D4','M4','R4','A15','A20','A22','A24','A26','A28','A30','A34'}
 
 
 def digest(path):
@@ -102,7 +108,7 @@ INPUT_HEADERS = ['市','县','乡','村','林班号(村小组)','小班号林地
 HEBEI_BASIS = '财税〔2015〕122号、冀财税〔2016〕25号'
 HEBEI_NOTE = ('河北省参考标准：郁闭度0.2以上乔木林地（含采伐迹地、火烧迹地）、竹林地、苗圃地10元/平方米；'
  '灌木林地、疏林地、未成林造林地6元/平方米。国家级、省级公益林加倍；城市规划区内再加倍；'
- '规划区外经营性项目加倍。宜林地3元/平方米暂不纳入本表支持地类。')
+ '规划区外经营性项目加倍。B.7 的现行两档表式对宜林地等其他情况显示待核定。')
 
 
 def input_columns(sheet):
@@ -142,6 +148,15 @@ def prepare(book, cfg):
     cfg['forest_map'] = {'重点商品林':'重点商品林','一般商品林':'一般商品林',**cfg.get('forest_map',{})}
     if any(v not in FORESTS for v in cfg['forest_map'].values()):raise ValueError('Invalid forest_map target')
     cfg['_columns'] = input_columns(book['内业处理表'])
+    cfg.setdefault('land_type_map', {})
+    cfg.setdefault('land_class_map', {})
+    cfg.setdefault('state_units', {})
+    if cfg['land_type_map'] not in ({}, {'能源林林地':'薪炭林林地'}):
+        raise ValueError('Confirm the land_type_map from 能源林林地 to 薪炭林林地')
+    if cfg['land_class_map'] not in ({}, {'其他无立木林地':'其他林地'}):
+        raise ValueError('Confirm the land_class_map from 其他无立木林地 to 其他林地')
+    if not isinstance(cfg['state_units'], dict):
+        raise ValueError('state_units must map state-owned parcel IDs to confirmed operating units')
     rows = sorted({int(''.join(filter(str.isdigit,a))) for a,c in book['内业处理表']['cells'].items()
                    if c['value'] not in (None,'') and int(''.join(filter(str.isdigit,a)))>=4})
     records=[];seen=set()
@@ -153,7 +168,8 @@ def prepare(book, cfg):
         seen.add(ident)
         lc,lt=text(v[9]),text(v[10]);fc=forest_display(text(v[12]),text(v[13]))
         level={'1':'Ⅰ','2':'Ⅱ','3':'Ⅲ','4':'Ⅳ','I':'Ⅰ','II':'Ⅱ','III':'Ⅲ','IV':'Ⅳ'}.get(text(v[14]),text(v[14]))
-        if lc not in CLASSES or lt not in TYPES+['薪炭林林地'] or fc not in cfg['forest_map'] or level not in ['Ⅰ','Ⅱ','Ⅲ','Ⅳ']:
+        if (cfg['land_class_map'].get(lc,lc) not in CLASSES or cfg['land_type_map'].get(lt,lt) not in TYPES
+                or fc not in cfg['forest_map'] or level not in ['Ⅰ','Ⅱ','Ⅲ','Ⅳ']):
             raise ValueError(f'Unresolved classification: parcel {ident}: {lc}/{lt}/{fc}/{level}')
         if any(not text(x) for x in v[:4]) or v[11] not in ('国有','集体'):
             raise ValueError(f'Incomplete administration or unsupported ownership for the status-form template: {ident}')
@@ -167,20 +183,33 @@ def prepare(book, cfg):
             raise ValueError(f'Canopy must be within 0..1, not a percentage: {ident}')
         if v[26] not in (None,'') and int(v[26])!=v[26]:
             raise ValueError(f'Tree count must be an integer: {ident}')
+        unit = cfg['state_units'].get(ident)
+        if v[11] == '国有' and (not isinstance(unit,str) or not text(unit)):
+            raise ValueError(f'Confirm the state-owned operating unit in state_units: parcel {ident}')
         records.append(dict(id=ident,source=rr,values=v,admin=tuple(map(text,v[:4])),own=v[11],land_class=lc,
+                            state_unit=text(unit),
                             land_type=lt,forest_category=fc,level=level,area=area,volume=vol))
     if not records:raise ValueError('No input records')
+    if set(cfg['state_units']) - {r['id'] for r in records if r['own']=='国有'}:
+        raise ValueError('state_units refers to an unknown or non-state-owned parcel')
     eco=cfg.get('ecology',{})
     if eco.get('mode')=='none':
         if eco.get('confirmed') is not True or any(text(r['values'][17]) not in ('','其他区域','不涉及','无') for r in records):
             raise ValueError('Confirm ecological non-involvement; A.1 must not hide an involved region')
     elif eco.get('mode')=='records':
         covered=set();keys=set()
+        areas={r['id']:r['area'] for r in records}
         for row in eco.get('records',[]):
             ids=row.get('parcel_ids',[]);key=(row.get('kind'),row.get('name'))
             if row.get('kind') not in ECO or not text(row.get('name')) or not text(row.get('level')) or key in keys:
                 raise ValueError('Invalid ecological record')
             if not ids or len(set(ids))!=len(ids) or set(ids)-seen:raise ValueError('Invalid ecological parcel IDs')
+            overlaps=row.get('parcel_areas',{})
+            if not isinstance(overlaps,dict) or set(overlaps)-set(ids):
+                raise ValueError('Ecological parcel_areas must refer to the listed parcel IDs')
+            for ident,area in overlaps.items():
+                if number(area,f'ecological overlap {ident}',True)>areas[ident]:
+                    raise ValueError(f'Ecological overlap exceeds parcel area: {ident}')
             covered.update(ids);keys.add(key)
         if not keys:raise ValueError('Empty ecological records')
         if any(r['id'] not in covered and text(r['values'][17]) not in ('','其他区域','不涉及','无') for r in records):
@@ -205,11 +234,11 @@ def prepare(book, cfg):
             fmt=number_format(book['内业处理表'],book['内业处理表']['cells'].get(address,{}).get('style',0))
             # Explicit zero padding is meaningful in identifiers. Never infer a width.
             cfg['_identifier_formats'][address]=fmt if re.fullmatch('0+',fmt) else '0'
-    allowed={'M3','D4','M4','R4','A14','A15','A20','A22','A24','A26','A28','A30','A34'}
-    if set(cfg['status_fields'])-allowed:raise ValueError('Unsupported status_fields address')
-    if '现状调查表' in book:
-        for address in allowed:
-            cell=book['现状调查表']['cells'].get(address,{})
+    if set(cfg['status_fields'])-C1_FIELDS:raise ValueError('Unsupported status_fields address')
+    existing = book.get('C.1', book.get('现状调查表'))
+    if existing is not None:
+        for address in C1_FIELDS - {'A15'}:
+            cell=existing['cells'].get(address,{})
             if cell.get('value') is not None and not cell.get('formula') and not cell.get('shared_formula'):
                 cfg['status_fields'].setdefault(address,cell['value'])
     return records
@@ -247,35 +276,67 @@ def link(column,row):
 
 
 class Totals:
-    """SUMIFS selects live classifications, and excludes every subtotal via parcel ID."""
-    def __init__(self,records,last):self.records=records;self.last=last
-    def formula(self,metric='area',criteria=()):
-        metric_col='H' if metric=='area' else 'W'
-        admin=[(ord(c)-65,v) for c,v in criteria if c in 'ABCD']
-        members=[r for r in self.records if all(r['admin'][i]==v for i,v in admin)]
-        if not members:return '0'
-        first=min(r['detail'] for r in members);last=max(r['detail'] for r in members)
-        rng=lambda c:f"'A.1'!${c}${first}:${c}${last}"
-        args=[rng(metric_col),rng('G'),'"<>"']
-        for c,v in criteria:
-            if c not in 'ABCD':args.extend([rng(c),literal(v)])
+    """Select live classifications over A.1 detail linked to 内业处理表."""
+    keys = dict(zip('ABCD', range(4)))
+    fields = {'K':'own','I':'land_class','J':'land_type','L':'forest_category','M':'level','G':'id'}
+
+    def __init__(self, records):
+        self.records = records
+
+    def formula(self, metric='area', criteria=(), members=None):
+        records = self.records if members is None else members
+        if not records:
+            return '0'
+        first, last = records[0]['detail'], records[-1]['detail']
+        if last - first + 1 != len(records):
+            raise ValueError('Report group must occupy consecutive detail rows')
+        metric_col = 'H' if metric=='area' else 'W'
+        def rng(column):
+            return f"'A.1'!${column}${first}:${column}${last}"
+        args = [rng(metric_col)]
+        for column, value in criteria:
+            condition = value if column=='U' else '=' + re.sub(r'([~*?])', r'~\1', value)
+            args.extend([rng(column), literal(condition)])
+        if not criteria:
+            return f'SUM({rng(metric_col)})'
         return 'SUMIFS('+','.join(args)+')'
-    def put(self,s,addr,metric='area',criteria=()):
-        s['cells'][addr]='='+self.formula(metric,criteria)
-        keys={'A':0,'B':1,'C':2,'D':3}
-        def match(r):
-            for c,v in criteria:
-                actual=r['admin'][keys[c]] if c in keys else r[{'K':'own','I':'land_class','J':'land_type','L':'forest_category','M':'level','G':'id'}[c]]
-                if actual!=v:return False
-            return True
-        s['checks'][addr]=expected([r for r in self.records if match(r)],metric)
-    def union(self,s,addr,metric,base,column,values):
-        s['cells'][addr]='='+('+'.join(self.formula(metric,base+[(column,v)]) for v in values) or '0')
-        # Numeric expectations are calculated independently, not from generated formulas.
-        checks=[]
-        for v in values:
-            dummy=make_sheet('',0,0);self.put(dummy,'A1',metric,base+[(column,v)]);checks.append(dummy['checks']['A1'])
-        s['checks'][addr]=sum(checks)
+
+    def matches(self, record, criteria):
+        for column, value in criteria:
+            actual = record['admin'][self.keys[column]] if column in self.keys else record[self.fields[column]]
+            if actual != value:
+                return False
+        return True
+
+    def put(self, sheet, address, metric='area', criteria=(), members=None):
+        sheet['cells'][address] = '=' + self.formula(metric, criteria, members)
+        records = self.records if members is None else members
+        sheet['checks'][address] = expected([r for r in records if self.matches(r,criteria)], metric)
+
+    def union(self, sheet, address, metric, base, column, values, members=None):
+        criteria = [base+[(column,value)] for value in values]
+        sheet['cells'][address] = '=' + ('+'.join(self.formula(metric,test,members) for test in criteria) or '0')
+        records = self.records if members is None else members
+        sheet['checks'][address] = expected([r for r in records if any(self.matches(r,test) for test in criteria)],metric)
+
+
+def report_groups(records):
+    """Appendix B counts state units and collective villages within each county."""
+    yield '合计', records
+    counties = list(dict.fromkeys(r['admin'][:2] for r in records))
+    for county in counties:
+        members = [r for r in records if r['admin'][:2]==county]
+        name = ''.join(county) if sum(key[1]==county[1] for key in counties)>1 else county[1]
+        yield name+'小计', members
+        units = list(dict.fromkeys(r['state_unit'] for r in members if r['own']=='国有'))
+        for unit in units:
+            yield unit+'小计', [r for r in members if r['own']=='国有' and r['state_unit']==unit]
+        collective = [r for r in members if r['own']=='集体']
+        for town in dict.fromkeys(r['admin'][2] for r in collective):
+            town_records = [r for r in collective if r['admin'][2]==town]
+            yield town+'小计', town_records
+            for village in dict.fromkeys(r['admin'][3] for r in town_records):
+                yield village, [r for r in town_records if r['admin'][3]==village]
 
 
 def labels(s,gs,owners,start,shift):
@@ -295,15 +356,15 @@ def base_criteria(g,owner='计'):
 
 
 REPORT_TITLES = {
-    '现状调查表': '建设项目使用林地现状调查表',
+    'C.1': '建设项目使用林地现状调查表',
     '现状调查表（续）': '建设项目使用林地现状调查表（续）',
     'A.1': '表A.1 使用林地小班因子调查表',
-    'B.1': '表B.1 使用林地按林地类型面积与蓄积统计表',
-    'B.2': '表B.2 使用林地按现状地类面积与蓄积统计表',
-    'B.3': '表B.3 使用林地按森林类别面积与蓄积统计表',
-    'B.4': '表B.4 使用林地按林地保护等级面积与蓄积统计表',
-    'B.5': '表B.5 使用林地分森林类别按现状地类面积统计表',
-    'B.6': '表B.6 使用重点生态区域林地面积统计表',
+    'B.1': '表B.1 项目使用林地按使用林地类型面积蓄积统计表',
+    'B.2': '表B.2 项目使用林地按地类面积统计表',
+    'B.3': '表B.3 项目使用林地按森林类别面积统计表',
+    'B.4': '表B.4 项目使用林地按林地保护等级面积统计表',
+    'B.5': '表B.5 项目使用林地分森林类别按地类面积统计表',
+    'B.6': '表B.6 项目使用重点生态区域林地面积统计表',
     'B.7': '表B.7 使用林地森林植被恢复费参考测算表',
 }
 
@@ -317,162 +378,207 @@ def report_title(cfg, label, table=None):
     return label
 
 
+def report_codes(mapping, target):
+    return [target] + [code for code, mapped in mapping.items() if code != target and mapped == target]
+
+
 def build(records,cfg):
-    columns=cfg['_columns'];gs=groups(records)
-    detail=make_sheet('A.1',3,29);detail['last']=3+len(gs)+len(records)
-    detail['cells']['A1']=report_title(cfg,'小班因子调查表','A.1')
-    totals=Totals(records,detail['last']);rr=4
-    # Administrative layout is rebuilt on regrouping; classifications stay live.
-    group_rows={}
-    for g in gs:
-        items=[r for r in records if r['admin'][:len(g)]==g]
-        merge(detail,f'{col(min(len(g)+1,5))}{rr}:G{rr}',['省总计','市合计','县合计','镇合计','小计'][len(g)])
-        group_rows[g]=rr
-        if g:detail['cells'][f'{col(len(g))}{rr}']=g[-1]
-        detail['heights'][str(rr)]=18
-        # Administrative leaf ranges assigned after all detail rows are known.
-        detail.setdefault('subtotals',[]).append((rr,items));rr+=1
-        if len(g)!=4:continue
-        for r in items:
-            r['detail']=rr;sr=r['source']
-            # A.1 follows the current template: construction details remain in
-            # 内业处理表, while AB is the project-level planning-area flag.
-            indices=[4,5,6,7,9,10,11,12,14,15,16,17,18,19,21,22,23,24,25,26,27,28,29,None,35]
-            for dc,idx in enumerate(indices,5):
-                expr='""' if idx is None else link(columns[idx],sr)
-                if dc==8:
-                    ref=f"'内业处理表'!{columns[7]}{sr}"
-                    expr=f'IF(AND(ISNUMBER({ref}),{ref}>0),{ref},NA())'
-                if dc==12:
-                    cat=f"'内业处理表'!{columns[12]}{sr}";authority=f"'内业处理表'!{columns[13]}{sr}"
-                    expr=f'IF({cat}="","",IF(OR({cat}="重点公益林",{cat}="一般公益林"),IF(OR({authority}="国家公益林",{authority}="地方公益林"),LEFT({cat},2)&LEFT({authority},2)&"公益林","待核定公益林事权"),{cat}))'
-                if dc==13:
-                    ref=f"'内业处理表'!{columns[14]}{sr}"
-                    expr=link(columns[14],sr)
-                    for key,value in [('1','Ⅰ'),('2','Ⅱ'),('3','Ⅲ'),('4','Ⅳ'),('I','Ⅰ'),('II','Ⅱ'),('III','Ⅲ'),('IV','Ⅳ')]:
-                        expr=f'IF({ref}&""={literal(key)},{literal(value)},{expr})'
-                if dc==16:
-                    ref=f"'内业处理表'!{columns[17]}{sr}"
-                    expr=f'IF(OR({ref}="",{ref}="其他区域",{ref}="不涉及",{ref}="无"),"",{ref})'
-                if dc==23:
-                    ref=f"'内业处理表'!{columns[25]}{sr}"
-                    expr=f'IF(I{rr}<>"乔木林地","",IF(AND(ISNUMBER({ref}),{ref}>=0),{ref},NA()))'
-                if dc==28:
-                    expr=literal('是' if cfg['fee'].get('urban_planning_area') else '否')
-                detail['cells'][f'{col(dc)}{rr}']='='+expr
-            rr+=1
-    for g,row in group_rows.items():
-        if g:
-            end=max(r['detail'] for r in records if r['admin'][:len(g)]==g)
-            detail['merges'].append(f'{col(len(g))}{row}:{col(len(g))}{end}')
-    for row,items in detail.pop('subtotals'):
-        for c,metric in [('H','area'),('W','volume')]:
-            first=min(r['detail'] for r in items);last=max(r['detail'] for r in items)
-            detail['cells'][f'{c}{row}']=f'=SUMIFS({c}{first}:{c}{last},G{first}:G{last},"<>")'
-            detail['checks'][f'{c}{row}']=expected(items,metric)
-    detail['formats']=[(f'E4:G{rr-1}','0'),(f'H4:H{rr-1}','0.0000;-0.0000;;@'),
-                       (f'S4:U{rr-1}','0.0;-0.0;;@'),(f'V4:V{rr-1}','0.00;-0.00;;@'),
-                       (f'W4:W{rr-1}','0.0;-0.0;;@'),(f'X4:X{rr-1}','0;-0;;@')]
+    columns=cfg['_columns']
+    # County and operating-unit ranges are contiguous. A.1 lists each parcel once.
+    ordered = sorted(records,key=lambda r: (
+        r['admin'][:2], r['own']!='国有', r['state_unit'], r['admin'][2:]))
+    detail=make_sheet('A.1',4,29)
+    detail['last']=4+len(ordered)
+    detail['cells']['A1']=report_title(cfg,'A.1')
+    detail['cells']['A4']='合计'
     detail['display_checks']={}
-    for r in records:
+    indices=[0,1,2,3,4,5,6,7,9,10,11,12,14,15,16,17,18,19,21,22,23,24,25,26,32,33,34,None,35]
+    for row,r in enumerate(ordered,5):
+        r['detail']=row
+        source=r['source']
+        for dc,idx in enumerate(indices,1):
+            expr='""' if idx is None else link(columns[idx],source)
+            if dc==8:
+                ref=f"'内业处理表'!{columns[7]}{source}"
+                expr=f'IF(AND(ISNUMBER({ref}),{ref}>0),{ref},NA())'
+            if dc==12:
+                cat=f"'内业处理表'!{columns[12]}{source}"
+                authority=f"'内业处理表'!{columns[13]}{source}"
+                expr=f'IF({cat}="","",IF(OR({cat}="重点公益林",{cat}="一般公益林"),IF(OR({authority}="国家公益林",{authority}="地方公益林"),LEFT({cat},2)&LEFT({authority},2)&"公益林","待核定公益林事权"),{cat}))'
+            if dc==13:
+                ref=f"'内业处理表'!{columns[14]}{source}"
+                for key,value in [('1','Ⅰ'),('2','Ⅱ'),('3','Ⅲ'),('4','Ⅳ'),('I','Ⅰ'),('II','Ⅱ'),('III','Ⅲ'),('IV','Ⅳ')]:
+                    expr=f'IF({ref}&""={literal(key)},{literal(value)},{expr})'
+            if dc==16:
+                ref=f"'内业处理表'!{columns[17]}{source}"
+                expr=f'IF(OR({ref}="",{ref}="其他区域",{ref}="不涉及",{ref}="无"),"",{ref})'
+            if dc==23:
+                ref=f"'内业处理表'!{columns[25]}{source}"
+                expr=f'IF(I{row}<>"乔木林地","",IF(AND(ISNUMBER({ref}),{ref}>=0),{ref},NA()))'
+            if dc==28:
+                expr=literal('是' if cfg['fee']['urban_planning_area'] else '否')
+            detail['cells'][f'{col(dc)}{row}']='='+expr
         for idx,dc in [(4,'E'),(5,'F'),(6,'G')]:
-            fmt=cfg['_identifier_formats'].get(f'{columns[idx]}{r["source"]}','0')
-            addr=f'{dc}{r["detail"]}';detail['formats'].append((addr,fmt))
+            fmt=cfg['_identifier_formats'].get(f'{columns[idx]}{source}','0')
+            addr=f'{dc}{row}'
+            detail['formats'].append((addr,fmt))
             value=r['values'][idx]
             if isinstance(value,(int,float)) and value>=0 and int(value)==value:
                 detail['display_checks'][addr]=str(int(value)).zfill(len(fmt))
-            elif isinstance(value,str):detail['display_checks'][addr]=value
+            elif isinstance(value,str):
+                detail['display_checks'][addr]=value
         value=r['values'][26]
-        detail['display_checks'][f'X{r["detail"]}']='' if value in (None,'',0) else str(int(value))
-    owners=['计','国有','集体'];size=len(gs)*3;sheets=[detail]
-    titles=['林地类型','现状地类','森林类别','林地保护等级']
-    for n in range(1,5):
-        head,nc=(7,17) if n==3 else (5,14 if n==1 else 17 if n==2 else 11)
-        s=make_sheet(f'B.{n}',head,nc);s['cells']['A1']=report_title(cfg,f'按{titles[n-1]}面积与蓄积统计表',f'B.{n}')
-        for metric,offset in [('area',0),('volume',size)]:
-            start=head+1+offset;labels(s,gs,owners,start,2);merge(s,f'A{start}:A{start+size-1}','面积' if metric=='area' else '蓄积')
-            for i,g in enumerate(gs):
-                for j,o in enumerate(owners):
-                    row=start+i*3+j;base=base_criteria(g,o)
-                    if n==3:
-                        buckets=[FORESTS,FORESTS[:5],FORESTS[:3],FORESTS[:1],FORESTS[1:2],FORESTS[2:3],FORESTS[3:4],FORESTS[4:5],FORESTS[5:],FORESTS[5:6],FORESTS[6:]]
-                        for c,leaves in enumerate(buckets,7):totals.union(s,f'{col(c)}{row}',metric,base,'L',[k for k,v in cfg['forest_map'].items() if v in leaves])
-                    else:
-                        totals.put(s,f'G{row}',metric,base)
-                        for c,v in enumerate(TYPES if n==1 else CLASSES if n==2 else ['Ⅰ','Ⅱ','Ⅲ','Ⅳ'],8):
-                            key='J' if n==1 else 'I' if n==2 else 'M'
-                            if n==1 and v=='能源林林地':totals.union(s,f'{col(c)}{row}',metric,base,key,[v,'薪炭林林地'])
-                            else:totals.put(s,f'{col(c)}{row}',metric,base+[(key,v)])
-            s['formats'].append((f'G{start}:{col(nc)}{start+size-1}','0.0000;-0.0000;;@' if metric=='area' else '0.0;-0.0;;@'))
-        s['last']=head+2*size;sheets.append(s)
-    classes=CLASSES[:5]
-    unsupported=sorted({r['land_class'] for r in records if r['land_class'] not in classes})
-    if unsupported:
-        raise ValueError(f'B.5 current template has no columns for land classes: {unsupported}')
-    nc=15;s=make_sheet('B.5',5,nc)
-    merge(s,'A1:O1',report_title(cfg,'分森林类别按现状地类面积统计表','B.5'))
-    merge(s,'A2:O2','单位：公顷');merge(s,'A3:A4','县、林业局');merge(s,'B3:C4','森林类别')
-    s['cells']['A5']=1;merge(s,'B5:C5',2)
-    for k,lc in enumerate(['合计']+classes):
-        c=4+k*2;merge(s,f'{col(c)}3:{col(c+1)}3',lc)
-        for j,o in enumerate(owners[1:]):s['cells'][f'{col(c+j)}4']=o;s['cells'][f'{col(c+j)}5']=c+j-1
-    counties=list(dict.fromkeys(r['admin'][:2] for r in records))
+        detail['display_checks'][f'X{row}']='' if value in (None,'',0) else str(int(value))
+    last=detail['last']
+    for column,total in [('H',expected(records,'area')),('W',expected(records,'volume')),
+                         ('X',sum(r['values'][26] or 0 for r in records))]:
+        detail['cells'][f'{column}4']=f'=SUM({column}5:{column}{last})'
+        detail['checks'][f'{column}4']=total
+    detail['formats'] += [(f'H4:H{last}',AREA_FORMAT),(f'S5:U{last}',VOLUME_FORMAT),
+                          (f'V5:W{last}',VOLUME_FORMAT),(f'W4:W4',VOLUME_FORMAT),
+                          (f'X5:X{last}',COUNT_FORMAT),('X4:X4','0')]
+    totals=Totals(ordered)
+    sheets=[detail]
+    groups_b=list(report_groups(ordered))
+    forest_buckets=[FORESTS,FORESTS[:5],FORESTS[:3],FORESTS[:1],FORESTS[1:2],
+                    FORESTS[2:3],FORESTS[3:4],FORESTS[4:5],FORESTS[5:],FORESTS[5:6],FORESTS[6:]]
+    for n,(head,nc) in enumerate([(6,18),(5,14),(7,13),(5,7)],1):
+        s=make_sheet(f'B.{n}',head,nc)
+        s['cells']['A1']=report_title(cfg,s['name'])
+        for i,(label,members) in enumerate(groups_b):
+            start=head+1+i*3
+            merge(s,f'A{start}:A{start+2}',label)
+            for j,owner in enumerate(OWNERS):
+                row=start+j
+                s['cells'][f'B{row}']='小计' if i and j==0 else owner
+                base=[] if j==0 else [('K',owner)]
+                if n==1:
+                    for index,lt in enumerate([None]+TYPES):
+                        for offset,metric in enumerate(['area','volume']):
+                            addr=f'{col(3+2*index+offset)}{row}'
+                            if lt is None:
+                                totals.put(s,addr,metric,base,members)
+                            else:
+                                totals.union(s,addr,metric,base,'J',report_codes(cfg['land_type_map'],lt),members)
+                elif n==3:
+                    for c,leaves in enumerate(forest_buckets,3):
+                        totals.union(s,f'{col(c)}{row}','area',base,'L',
+                                     [key for key,value in cfg['forest_map'].items() if value in leaves],members)
+                else:
+                    totals.put(s,f'C{row}','area',base,members)
+                    for c,value in enumerate(CLASSES if n==2 else ['Ⅰ','Ⅱ','Ⅲ','Ⅳ'],4):
+                        if n==2:
+                            totals.union(s,f'{col(c)}{row}','area',base,'I',
+                                         report_codes(cfg['land_class_map'],value),members)
+                        else:
+                            totals.put(s,f'{col(c)}{row}','area',base+[('M',value)],members)
+        s['last']=head+3*len(groups_b)
+        s['formats']=[(f'C{head+1}:{col(nc)}{s["last"]}',AREA_FORMAT)]
+        if n==1:
+            s['formats'] += [(f'{col(c)}{head+1}:{col(c)}{s["last"]}',VOLUME_FORMAT) for c in range(4,nc+1,2)]
+            s['table_last']=s['last']
+            s['last']+=1
+            row=s['last']
+            merge(s,f'A{row}:R{row}','注：建设项目变更使用林地的，应按表B.1—表B.6分别新增、减少使用林地生成统计表。')
+            s['alignments'].append([f'A{row}:R{row}','left','center'])
+            s['heights'][str(row)]=22
+        sheets.append(s)
+    s=make_sheet('B.5',5,13)
+    s['cells']['A1']=report_title(cfg,'B.5')
+    counties=list(dict.fromkeys(r['admin'][:2] for r in ordered))
     leaves=[FORESTS[:5],FORESTS[:3],FORESTS[3:4],FORESTS[4:5],FORESTS[5:],FORESTS[5:6],FORESTS[6:]]
+    land_groups=[[code for lc in bucket for code in report_codes(cfg['land_class_map'],lc)]
+                 for bucket in ([lc] for lc in CLASSES[:3])]
+    land_groups.append([code for lc in CLASSES[3:] for code in report_codes(cfg['land_class_map'],lc)])
     for i,g in enumerate([()]+counties):
-        start=6+7*i;name='合计' if not g else ''.join(g) if sum(c[1]==g[1] for c in counties)>1 else g[1]
-        merge(s,f'A{start}:A{start+6}',name);merge(s,f'B{start}:B{start+3}','公益林地');merge(s,f'B{start+4}:B{start+6}','商品林地')
-        for j,label in enumerate(['小计','国家级公益林地','省级公益林地','市县级公益林地','小计','重点商品林地','一般商品林地']):
-            row=start+j;s['cells'][f'C{row}']=label
-            for k,lc in enumerate([None]+classes):
-                for h,o in enumerate(owners[1:]):
-                    base=base_criteria(g,o)+([('I',lc)] if lc else [])
-                    totals.union(s,f'{col(4+k*2+h)}{row}','area',base,'L',[k for k,v in cfg['forest_map'].items() if v in leaves[j]])
-    s['last']=5+7*(1+len(counties));s['formats']=[(f'A5:{col(nc)}5','0'),(f'D6:{col(nc)}{s["last"]}','0.0000;-0.0000;;@')];sheets.append(s)
-    s=make_sheet('B.6',5,11);s['cells']['A1']=report_title(cfg,'重点生态区域林地面积统计表','B.6')
+        start=6+7*i
+        name='合计' if not g else ''.join(g) if sum(c[1]==g[1] for c in counties)>1 else g[1]
+        merge(s,f'A{start}:A{start+6}',name)
+        merge(s,f'B{start}:B{start+3}','公益林地')
+        merge(s,f'B{start+4}:B{start+6}','商品林地')
+        for j,label in enumerate(['小计','国家级公益林地','省级公益林地','其他公益林地','小计','重点商品林地','一般商品林地']):
+            row=start+j
+            s['cells'][f'C{row}']=label
+            forest_codes=[key for key,value in cfg['forest_map'].items() if value in leaves[j]]
+            for h,o in enumerate(OWNERS[1:]):
+                base=base_criteria(g,o)
+                totals.union(s,f'{col(4+h)}{row}','area',base,'L',forest_codes)
+                for k,land_codes in enumerate(land_groups,1):
+                    addr=f'{col(4+k*2+h)}{row}'
+                    if k==len(land_groups):
+                        # Land classes partition the total. Use the remainder for the Appendix B.5 other-land group.
+                        s['cells'][addr]='='+f'{col(4+h)}{row}'+'-SUM('+','.join(f'{col(4+x*2+h)}{row}' for x in (1,2,3))+')'
+                        matched=[r for r in ordered if totals.matches(r,base) and r['land_class'] in land_codes
+                                 and r['forest_category'] in forest_codes]
+                        s['checks'][addr]=expected(matched,'area')
+                    else:
+                        tests=[base+[('I',lc),('L',fc)] for lc in land_codes for fc in forest_codes]
+                        s['cells'][addr]='='+('+'.join(totals.formula('area',test) for test in tests) or '0')
+                        matched=[r for r in ordered if any(totals.matches(r,test) for test in tests)]
+                        s['checks'][addr]=expected(matched,'area')
+    s['last']=5+7*(1+len(counties))
+    s['formats']=[(f'D6:M{s["last"]}',AREA_FORMAT)]
+    sheets.append(s)
+    s=make_sheet('B.6',5,10);s['cells']['A1']=report_title(cfg,'重点生态区域林地面积统计表','B.6')
     if cfg['ecology']['mode']=='none':
         source_range=f"'内业处理表'!{columns[17]}4:{columns[17]}{max(r['source'] for r in records)}"
         s['cells']['A6']=f'=IF(COUNTIFS({source_range},"<>",{source_range},"<>其他区域",{source_range},"<>不涉及",{source_range},"<>无")=0,"不涉及","需核查生态区域")';s['last']=6
     else:
         for row,reg in enumerate(cfg['ecology']['records'],6):
-            s['cells'][f'A{row}']=reg['name'];totals.union(s,f'B{row}','area',[],'G',reg['parcel_ids'])
-            c=3+2*ECO.index(reg['kind']);s['cells'][f'{col(c)}{row}']=reg['level'];totals.union(s,f'{col(c+1)}{row}','area',[],'G',reg['parcel_ids'])
+            selected=set(reg['parcel_ids'])
+            members=[r for r in ordered if r['id'] in selected]
+            overlaps=reg.get('parcel_areas',{})
+            whole_rows=[r['detail'] for r in members if r['id'] not in overlaps]
+            terms=[]
+            for _,run in groupby(enumerate(whole_rows),key=lambda pair:pair[1]-pair[0]):
+                run=list(run)
+                first,last=run[0][1],run[-1][1]
+                terms.append(f"'A.1'!H{first}:H{last}")
+            for r in members:
+                if r['id'] in overlaps:
+                    area=overlaps[r['id']]
+                    terms.append(f"IF('A.1'!H{r['detail']}>={area},{area},NA())")
+            s['cells'][f'A{row}']=reg['name']
+            s['cells'][f'B{row}']='=SUM('+','.join(terms)+')'
+            s['checks'][f'B{row}']=float(sum(Decimal(str(overlaps.get(r['id'],r['area']))) for r in members))
+            level_col=3+2*ECO.index(reg['kind'])
+            s['cells'][f'{col(level_col)}{row}']=reg['level']
+            s['cells'][f'{col(level_col+1)}{row}']=f'=B{row}'
+            s['checks'][f'{col(level_col+1)}{row}']=s['checks'][f'B{row}']
         s['last']=5+len(cfg['ecology']['records'])
     s['formats']=[(f'B6:J{s["last"]}','0.0000;-0.0000;;@')]
     s['formats'] += [(f'{c}6:{c}{s["last"]}','@') for c in ('C','E','G','I')]
     sheets.append(s)
-    sheets.append(build_fee(records,cfg,gs,totals))
-    status=make_sheet('现状调查表',38,19);status['last']=38;status['preserve_body']=True
-    status['cells'].update(cfg['status_fields']);status['cells'].update({'A1':report_title(cfg,'现状调查表'),'D3':cfg['project_name'],'A16':report_title(cfg,'现状调查表（续）')})
-    # The continuation form keeps only its seven question titles. All response
-    # bodies are intentionally blank for later manual completion.
+    sheets.append(build_fee(records,cfg,groups(records),totals))
+    status=make_sheet('C.1',38,21)
+    status['last']=38
+    status['preserve_body']=True
+    status['cells'].update(cfg['status_fields'])
+    status['cells'].update({'A1':report_title(cfg,'C.1'),'D3':cfg['project_name'],
+                            'A21':report_title(cfg,'现状调查表（续）')})
+    # Keep the existing continuation and leave its manual responses blank.
     status['cells'].update({
         'A25':'','A27':'','A29':'','A31':'','A33':'','A35':'',
         'A37':'编制单位意见（单位印章）：',
     })
-    status['alignments']=[
-        ['A25:S25','left','center'],['A27:S27','left','center'],
-        ['A29:S29','left','center'],['A31:S31','left','center'],
-        ['A33:S33','left','center'],['A35:S35','left','center'],
-        ['A37:S37','left','center'],
-    ]
+    status['alignments']=[[f'A{row}:S{row}','left','center'] for row in (25,27,29,31,33,35,37)]
+    status_types=[TYPES[index] for index in (0,2,1,3,4,5,6)]
+    status_classes=[[lc] for lc in CLASSES[:7]]+[CLASSES[7:9]]+[[lc] for lc in CLASSES[9:]]
     for metric,start in [('area',8),('volume',11)]:
-        for j,o in enumerate(owners):
-            row=start+j;base=base_criteria((),o);totals.put(status,f'D{row}',metric,base)
-            for c,lt in enumerate(TYPES[:6],5):
-                totals.union(status,f'{col(c)}{row}',metric,base,'J',[lt,'薪炭林林地'] if lt=='能源林林地' else [lt])
-            for c,lc in enumerate(CLASSES[:9],11):totals.put(status,f'{col(c)}{row}',metric,base+[('I',lc)])
-        status['formats'].append((f'D{start}:S{start+2}','0.0000;-0.0000;;@' if metric=='area' else '0.0;-0.0;;@'))
-    # The fixed status-form has no column for 其他林地. Do not silently hide it.
-    if any(r['land_class']==CLASSES[-1] or r['land_type']=='其他林地' for r in records):
-        raise ValueError('The status-form template has no other-land column; confirm an extended form before generating')
-    for row in [8,9,10,11,12,13]:
-        # Surface later edits to unsupported categories without declaring success.
-        metric='area' if row<11 else 'volume';base=base_criteria((),owners[(row-8)%3])
-        check=totals.formula(metric,base)
-        covered='+'.join(totals.formula(metric,base+[('I',c)]) for c in CLASSES[:9])
-        old=status['cells'][f'D{row}'][1:];status['cells'][f'D{row}']=f'=IF(ABS({check}-({covered}))<0.00000001,{old},"分类需核查")'
-    if 'A14' not in cfg['status_fields']:
-        status['cells']['A14']='=IF(ISNUMBER(\'B.7\'!G7),"森林植被恢复费'+('参考测算' if cfg['fee']['mode']=='reference' else '测算')+'："&TEXT(\'B.7\'!G7,"0.0000")&"万元","森林植被恢复费：待核定")'
+        for j,owner in enumerate(OWNERS):
+            row=start+j
+            base=[] if j==0 else [('K',owner)]
+            totals.put(status,f'D{row}',metric,base)
+            for c,lt in enumerate(status_types,5):
+                totals.union(status,f'{col(c)}{row}',metric,base,'J',report_codes(cfg['land_type_map'],lt))
+            for c,bucket in enumerate(status_classes,12):
+                codes=[code for lc in bucket for code in report_codes(cfg['land_class_map'],lc)]
+                totals.union(status,f'{col(c)}{row}',metric,base,'I',codes)
+        status['formats'].append((f'D{start}:U{start+2}',AREA_FORMAT if metric=='area' else VOLUME_FORMAT))
+    status['cells'].setdefault('A15','1、测算标准：'+HEBEI_BASIS+'。'+HEBEI_NOTE)
+    fee_label='参考测算' if cfg['fee']['mode']=='reference' else '测算'
+    status['cells']['A19']=(
+        '=IF(ISNUMBER(\'B.7\'!G7),"2、测算结果：'+fee_label+' "&TEXT(\'B.7\'!G7,"0.0000")&"万元","2、测算结果：待核定")')
     sheets.insert(0,status)
     for s in sheets:
         s.setdefault('table_last',s['last'])
@@ -520,7 +626,7 @@ def build_fee(records,cfg,gs,totals):
     # Rows 22-29 are reserved for manual completion. Repeat the original
     # four-row template pattern once, without changing its font properties.
     merge(s,f'A{note_start}:M{note_end}','')
-    s['style_rows']={str(row):note_start+((row-note_start)%4) for row in range(note_start,note_end+1)}
+    s['style_rows']={str(row):22+((row-note_start)%4) for row in range(note_start,note_end+1)}
     s['formats']=[(f'F7:M{s["table_last"]}','0.0000;-0.0000;;@'),(f'I7:I{s["table_last"]}','0.00;-0.00;;@'),(f'L7:L{s["table_last"]}','0.00;-0.00;;@')]
     return s
 
@@ -557,12 +663,12 @@ def template_fonts(payload, template):
             a,b=node.attrib['ref'].split(':');merged.append((*point(a),*point(b),a))
         groups={}
         for row in range(1,s['last']+1):
-            rr=s.get('style_rows',{}).get(str(row),row if row<=s['head'] else 9 if s['name']=='A.1' else s['head']+1)
+            rr=s.get('style_rows',{}).get(str(row),row if row<=s['head'] else s['head']+1)
             run=None;start=1
             for c in range(1,s['cols']+2):
                 signature=None
                 if c<=s['cols']:
-                    cc=4 if s['name']=='B.5' and c>3 else c
+                    cc=c
                     address=next((a for x1,y1,x2,y2,a in merged if x1<=cc<=x2 and y1<=rr<=y2),f'{col(cc)}{rr}')
                     idx=ref['cells'].get(address,{}).get('style',0)
                     xf=styles.find('s:cellXfs',NS)[idx]
@@ -591,7 +697,7 @@ def report_layout(payload, template):
     for s in payload:
         ref=template[s['name']]
         s['cells']['A1']=val(ref,'A1')
-        if s['name']=='现状调查表':s['cells']['A16']=val(ref,'A16')
+        if s['name']=='C.1':s['cells']['A21']=val(ref,'A21')
         s.setdefault('display_checks',{})
 
 
@@ -607,8 +713,7 @@ def addresses(area):
 
 def report_source_address(spec, address):
     match=re.fullmatch(r'([A-Z]+)([0-9]+)',address);column,row=match.groups();row=int(row)
-    row=spec.get('style_rows',{}).get(str(row),row if row<=spec['head'] else 9 if spec['name']=='A.1' else spec['head']+1)
-    if spec['name']=='B.5' and column not in ('A','B','C'):column='D'
+    row=spec.get('style_rows',{}).get(str(row),row if row<=spec['head'] else spec['head']+1)
     return f'{column}{row}'
 
 
@@ -655,7 +760,7 @@ def restore_style_components(source, candidate, component="font", report_payload
             column = column * 26 + ord(char) - 64
         return column, int(address[len(letters):])
 
-    targets={s['name']:s for s in report_payload if component!='border' or s['name']!='B.5'} if report_payload is not None else dict.fromkeys(INPUT_NAMES)
+    targets={s['name']:s for s in report_payload} if report_payload is not None else dict.fromkeys(INPUT_NAMES)
     for name in targets:
         if name not in before:
             continue
@@ -884,8 +989,13 @@ def validate_candidate(source, candidate, payload):
     verify_preserved(a,b,retained)
     for s in payload:
         sh=b[s['name']]
-        if s['name']!='B.5':verify_report_borders(sh,template[s['name']],s['cols'],s['head'])
-        else:verify_report_borders(sh,template[s['name']],1,1)
+        ref=template[s['name']]
+        verify_report_borders(sh,ref,s['cols'],s['head'])
+        fixed_merges={m.attrib['ref'] for m in ref['xml'].findall('s:mergeCells/s:mergeCell',NS)
+                      if int(re.search(r'\d+$',m.attrib['ref']).group())<=s['head']}
+        actual_merges={m.attrib['ref'] for m in sh['xml'].findall('s:mergeCells/s:mergeCell',NS)}
+        if actual_merges!=fixed_merges|set(s['merges']):
+            raise ValueError(f'Report merges changed: {s["name"]}')
         # Named-style collisions must not import source-workbook highlights.
         for addr in addresses(f'A1:{col(s["cols"])}{s["last"]}'):
             xf=sh['styles'].find('s:cellXfs',NS)[sh['cells'].get(addr,{}).get('style',0)]
@@ -907,13 +1017,6 @@ def validate_candidate(source, candidate, payload):
             actual=number_format(sh,sh['cells'].get(addr,{}).get('style',0))
             if actual.replace('\\','')!=fmt.replace('\\',''):
                 raise ValueError(f'Number format mismatch: {s["name"]}!{addr}: {actual} != {fmt}')
-        if s['name']=='B.5':
-            for addr in addresses(f'D4:{col(s["cols"])}{s["last"]}'):
-                # Merged followers inherit their anchor; inspect stored anchors only.
-                if addr not in sh['cells'] or val(sh,addr) in (None,''):continue
-                xf=sh['styles'].find('s:cellXfs',NS)[sh['cells'][addr]['style']];align=xf.find('s:alignment',NS)
-                if align is None or align.attrib.get('horizontal')!='center' or align.attrib.get('wrapText')!='1':
-                    raise ValueError(f'Expanded column style changed: B.5!{addr}')
         for row in s.get('style_rows',{}):
             xf=sh['styles'].find('s:cellXfs',NS)[sh['cells'][f'A{row}']['style']]
             align=xf.find('s:alignment',NS)
@@ -1000,7 +1103,7 @@ def main():
     if digest(source)!=original:raise ValueError('Source changed during generation')
     m={'source':str(source),'output':str(output),'source_hash':original,'candidate_hash':digest(candidate),'records':len(records),'area_ha':expected(records,'area'),'volume_m3':expected(records,'volume')}
     manifest=stage/'stage.json';manifest.write_text(json.dumps(m,ensure_ascii=False,indent=2),encoding='utf-8')
-    blanks=[h for idx,h in [(33,'建设内容'),(34,'工程类别')] if any(r['values'][idx] in (None,'') for r in records)]
+    blanks=[h for idx,h in [(32,'建设内容'),(33,'工程类别')] if any(r['values'][idx] in (None,'') for r in records)]
     publish(manifest)
     print(json.dumps({'updated':str(source),'records':len(records),'area_ha':m['area_ha'],'volume_m3':m['volume_m3'],'blank_fields':blanks},ensure_ascii=False))
 

@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | [`arcgis-forestry-corner-table`](skills/arcgis-forestry-corner-table/) | 将 ArcGIS 已完成折点转点与添加 XY 后导出的使用林地拐点初表整理成报批 Excel，自动识别带号、闭合面环、多面环地块并生成 J 点编号、核查表与表 B.8 三栏版。 | [使用指南](docs/arcgis-forestry-corner-table/README.zh-CN.md) |
 | [`forestry-field-survey-table`](skills/forestry-field-survey-table/) | 将初表整理为独立原始因子表与外业调查表，实测栏留空，保留模板并通过Excel重开验证。 | [使用指南](docs/forestry-field-survey-table/README.zh-CN.md) |
-| [`forestry-survey-summary-tables`](skills/forestry-survey-summary-tables/) | 从内业处理表生成联动的现状调查表、A.1与B.1—B.7，内置河北费用模板，验证后发布。 | [使用指南](docs/forestry-survey-summary-tables/README.zh-CN.md) |
+| [`forestry-survey-summary-tables`](skills/forestry-survey-summary-tables/) | 从内业处理表生成联动的 C.1、A.1 与 B.1—B.7，内置河北费用模板，验证后发布。 | [使用指南](docs/forestry-survey-summary-tables/README.zh-CN.md) |
 | [`forestry-tree-ownership-certificate`](skills/forestry-tree-ownership-certificate/) | 默认读取指定调查表的 A.1，核对后将永久／临时林木权属证明保存到项目报批目录，附对接首页与两栏签章。 | [使用指南](docs/forestry-tree-ownership-certificate/README.zh-CN.md) |
 | [`forestry-meeting-records`](skills/forestry-meeting-records/) | 依据指定林木权属证明制作使用林地会议记录底稿，永久与临时分开、村级与林场分别处理，会议事实留空。 | [使用指南](docs/forestry-meeting-records/README.zh-CN.md) |
 | [`codex-chat-titles`](skills/codex-chat-titles/) | 基于 `createdAt`，通过本机 app-server 将 Codex 所有项目下的对话预览并统一为 `MMDD｜类型｜主题`；默认二次确认，初始请求明确豁免时可同轮执行。 | [使用指南](docs/codex-chat-titles/README.zh-CN.md) |

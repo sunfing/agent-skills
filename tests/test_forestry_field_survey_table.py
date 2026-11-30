@@ -138,18 +138,18 @@ class SurveyTests(unittest.TestCase):
    records=summary.prepare(book,cfg);sheets=summary.build(records,cfg)
    self.assertEqual([s['name'] for s in sheets],summary.REPORT_NAMES)
    expected={
-    '现状调查表':'建设项目使用林地现状调查表',
+    'C.1':'建设项目使用林地现状调查表',
     'A.1':'表A.1 使用林地小班因子调查表',
-    'B.1':'表B.1 使用林地按林地类型面积与蓄积统计表',
-    'B.2':'表B.2 使用林地按现状地类面积与蓄积统计表',
-    'B.3':'表B.3 使用林地按森林类别面积与蓄积统计表',
-    'B.4':'表B.4 使用林地按林地保护等级面积与蓄积统计表',
-    'B.5':'表B.5 使用林地分森林类别按现状地类面积统计表',
-    'B.6':'表B.6 使用重点生态区域林地面积统计表',
+    'B.1':'表B.1 项目使用林地按使用林地类型面积蓄积统计表',
+    'B.2':'表B.2 项目使用林地按地类面积统计表',
+    'B.3':'表B.3 项目使用林地按森林类别面积统计表',
+    'B.4':'表B.4 项目使用林地按林地保护等级面积统计表',
+    'B.5':'表B.5 项目使用林地分森林类别按地类面积统计表',
+    'B.6':'表B.6 项目使用重点生态区域林地面积统计表',
     'B.7':'表B.7 使用林地森林植被恢复费参考测算表',
    }
    for sheet in sheets:self.assertEqual(sheet['cells']['A1'],expected[sheet['name']])
-   self.assertEqual(sheets[0]['cells']['A16'],'建设项目使用林地现状调查表（续）')
+   self.assertEqual(sheets[0]['cells']['A21'],'建设项目使用林地现状调查表（续）')
  def summary_fixture(self):
   path=ROOT/'skills/forestry-survey-summary-tables/scripts/summary_tables.py'
   spec=importlib.util.spec_from_file_location('summary_review',path)
@@ -171,6 +171,13 @@ class SurveyTests(unittest.TestCase):
   book['内业处理表']['cells']['R4']['value']='自然保护区'
   records=summary.prepare(book,cfg);sheets=summary.build(records,cfg)
   self.assertEqual(next(s for s in sheets if s['name']=='B.6')['checks']['B6'],.1)
+  cfg['ecology']['records'][0]['parcel_areas']={'001':.04}
+  sheets=summary.build(summary.prepare(book,cfg),cfg)
+  ecology=next(s for s in sheets if s['name']=='B.6')
+  self.assertEqual(ecology['checks'],{'B6':.04,'D6':.04})
+  self.assertIn("IF('A.1'!H5>=0.04",ecology['cells']['B6'])
+  cfg['ecology']['records'][0]['parcel_areas']={'001':.11}
+  with self.assertRaisesRegex(ValueError,'exceeds parcel area'):summary.prepare(book,cfg)
   cfg['ecology']={'mode':'none','confirmed':True}
   with self.assertRaises(ValueError):summary.prepare(book,cfg)
  def test_summary_preserves_identifier_padding_and_numeric_roles(self):
@@ -182,11 +189,11 @@ class SurveyTests(unittest.TestCase):
   sh['cells']['F4']['style']=len(xfs)-1
   records=summary.prepare(book,cfg);sheets=summary.build(records,cfg);a=next(s for s in sheets if s['name']=='A.1')
   effective={addr:fmt for area,fmt in a['formats'] for addr in summary.addresses(area)}
-  self.assertEqual(effective['F9'],'00000');self.assertEqual(a['display_checks']['F9'],'00167')
-  self.assertEqual(effective['X9'],'0;-0;;@');self.assertEqual(effective['V9'],'0.00;-0.00;;@')
+  self.assertEqual(effective['F5'],'00000');self.assertEqual(a['display_checks']['F5'],'00167')
+  self.assertEqual(effective['X5'],'0;-0;;@');self.assertEqual(effective['V5'],'0.0;-0.0;;@')
   sh['cells']['AA4']['value']=0
   a=next(s for s in summary.build(summary.prepare(book,cfg),cfg) if s['name']=='A.1')
-  self.assertEqual(a['display_checks']['X9'],'')
+  self.assertEqual(a['display_checks']['X5'],'')
  def test_summary_permanent_note_excludes_temporary_policy(self):
   summary,book,cfg=self.summary_fixture();cfg['use_nature']='永久';book['内业处理表']['cells']['AI4']['value']='永久'
   sheets=summary.build(summary.prepare(book,cfg),cfg);fee=next(s for s in sheets if s['name']=='B.7')
@@ -200,7 +207,7 @@ class SurveyTests(unittest.TestCase):
  def test_summary_manual_continuation_bodies_are_blank(self):
   summary,book,cfg=self.summary_fixture()
   sheets=summary.build(summary.prepare(book,cfg),cfg)
-  status=next(s for s in sheets if s['name']=='现状调查表')
+  status=next(s for s in sheets if s['name']=='C.1')
   for address in ['A25','A27','A29','A31','A33','A35']:
    self.assertEqual(status['cells'][address],'')
   self.assertEqual(status['cells']['A37'],'编制单位意见（单位印章）：')
@@ -215,7 +222,7 @@ class SurveyTests(unittest.TestCase):
   summary,book,cfg=self.summary_fixture()
   sheets=summary.build(summary.prepare(book,cfg),cfg)
   detail=next(s for s in sheets if s['name']=='A.1')
-  ecology=detail['cells']['P9']
+  ecology=detail['cells']['P5']
   self.assertIn('""',ecology)
   self.assertNotIn('),"不涉及",',ecology)
   b6=next(s for s in sheets if s['name']=='B.6')
@@ -225,16 +232,51 @@ class SurveyTests(unittest.TestCase):
   summary,book,cfg=self.summary_fixture()
   sheets=summary.build(summary.prepare(book,cfg),cfg)
   b5=next(s for s in sheets if s['name']=='B.5')
-  self.assertEqual((b5['head'],b5['cols'],b5['last']),(5,15,19))
-  self.assertIn('A1:O1',b5['merges'])
-  self.assertIn('A2:O2',b5['merges'])
-  self.assertIn('A3:A4',b5['merges'])
+  self.assertEqual((b5['head'],b5['cols'],b5['last']),(5,13,19))
+  headers=book['B.5']
+  merges={n.attrib['ref'] for n in headers['xml'].findall('s:mergeCells/s:mergeCell',summary.NS)}
+  self.assertTrue({'A1:M1','A2:M2','A3:A4'} <= merges)
+  self.assertEqual(summary.val(headers,'L3'),'其他林地')
   self.assertIn('A6:A12',b5['merges'])
   self.assertIn('A13:A19',b5['merges'])
-  self.assertNotIn('A1:O2',b5['merges'])
+  self.assertNotIn('A1:M2',b5['merges'])
+ def test_summary_reconciles_flat_detail_and_appendix_groups(self):
+  from copy import deepcopy
+  summary,book,cfg=self.summary_fixture()
+  cells=book['内业处理表']['cells']
+  for row,id,owner,town,village,land,area,volume,count in [
+   (5,'002','国有','甲乡','甲村','乔木林地',.2,4.32,4),
+   (6,'003','国有','乙乡','乙村','宜林地',.3,0,2),
+   (7,'004','集体','甲乡','甲村','采伐迹地',.4,0,0),
+  ]:
+   for column in range(1,37):
+    prefix=summary.col(column)
+    if prefix+'4' in cells:cells[f'{prefix}{row}']=deepcopy(cells[prefix+'4'])
+   for column,value in dict(G=id,L=owner,C=town,D=village,J=land,H=area,Z=volume,AA=count).items():
+    cells[f'{column}{row}']={'value':value,'style':0}
+  with self.assertRaisesRegex(ValueError,'state_units'):
+   summary.prepare(book,cfg)
+  cfg['state_units']={'002':'国营甲林场','003':'国营甲林场'}
+  result={s['name']:s for s in summary.build(summary.prepare(book,cfg),cfg)}
+  detail=result['A.1']
+  self.assertEqual(detail['checks'],{'H4':1.,'W4':16.47,'X4':23})
+  self.assertEqual(detail['cells']['W4'],'=SUM(W5:W8)')
+  self.assertEqual(detail['merges'],[])
+  self.assertIn('!AG',detail['cells']['Y5'])
+  self.assertIn('!AH',detail['cells']['Z5'])
+  self.assertIn('!AI',detail['cells']['AA5'])
+  self.assertEqual(result['B.1']['cells']['A13'],'国营甲林场小计')
+  self.assertEqual(result['B.1']['checks']['D13'],4.32)
+  self.assertEqual(result['B.2']['checks']['M6'],.3)
+  self.assertEqual(result['B.5']['checks']['L10'],.3)
+  self.assertEqual(result['B.5']['checks']['M10'],.4)
+  self.assertEqual(result['C.1']['checks']['S8'],.4)
+  self.assertEqual(result['C.1']['checks']['T8'],.3)
+  self.assertEqual(result['C.1']['checks']['D11'],16.47)
+  self.assertIn("'B.7'!G7",result['C.1']['cells']['A19'])
  def test_summary_layout_uses_template_without_print_settings(self):
   summary,book,cfg=self.summary_fixture();sheets=summary.build(summary.prepare(book,cfg),cfg)
-  book['现状调查表']['cells']['A1']['value']='已核定模板标题'
+  book['C.1']['cells']['A1']['value']='已核定模板标题'
   summary.report_layout(sheets,book)
   self.assertEqual(sheets[0]['cells']['A1'],'已核定模板标题')
   for sheet in sheets:
@@ -292,7 +334,7 @@ class SurveyTests(unittest.TestCase):
      for name,data in parts.items():z.writestr(name,data)
     before=summary.read_book(candidate)
     # Template-sized fixture; all roles, including B.5, must retain input styles.
-    payload=[{'name':n,'cols':15 if n=='B.5' else 1,'head':2,'last':2} for n in summary.REPORT_NAMES]
+    payload=[{'name':n,'cols':13 if n=='B.5' else 1,'head':2,'last':2} for n in summary.REPORT_NAMES]
     self.assertGreater(summary.restore_style_components(template,candidate,'font',payload),0)
     after=summary.read_book(candidate);summary.verify_preserved(before,after,summary.INPUT_NAMES)
     for name in summary.REPORT_NAMES:
@@ -355,12 +397,12 @@ class SurveyTests(unittest.TestCase):
     for name,data in parts.items():z.writestr(name,data)
    before=summary.read_book(candidate);reference=summary.read_book(template)
    with self.assertRaisesRegex(ValueError,'border changed'):
-    summary.verify_report_borders(before['现状调查表'],reference['现状调查表'],19,35)
-   payload=[{'name':'现状调查表','cols':19,'head':35,'last':35}]
+    summary.verify_report_borders(before['C.1'],reference['C.1'],21,35)
+   payload=[{'name':'C.1','cols':21,'head':35,'last':35}]
    self.assertGreater(summary.restore_style_components(template,candidate,'border',payload),0)
    self.assertGreater(summary.restore_style_components(template,candidate,'fill',payload),0)
    after=summary.read_book(candidate)
-   summary.verify_report_borders(after['现状调查表'],reference['现状调查表'],19,35)
+   summary.verify_report_borders(after['C.1'],reference['C.1'],21,35)
    summary.verify_preserved(before,after,summary.INPUT_NAMES)
    self.assertEqual(summary.restore_style_components(template,candidate,'border',payload),0)
    self.assertEqual(summary.restore_style_components(template,candidate,'fill',payload),0)

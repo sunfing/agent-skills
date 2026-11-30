@@ -57,7 +57,7 @@ try {
  }
  foreach($d in $j.sheets){
   $ref=$t.Worksheets.Item($d.name)
-  $addresses=if($d.name -eq '现状调查表'){@('A1','A16','D3','D7')}else{@('A1')}
+  $addresses=if($d.name -eq 'C.1'){@('A1','A21','D3','D8')}else{@('A1')}
   foreach($address in $addresses){
    $font=$ref.Range($address).Font
    $fontChecks+=@{sheet=$d.name;address=$address;name=$font.Name;size=$font.Size;bold=$font.Bold;italic=$font.Italic;color=$font.Color}
@@ -71,14 +71,12 @@ try {
   $s=$b.Worksheets.Item($d.name);$ref=$t.Worksheets.Item($d.name)
   $nc=[int]$d.cols;$head=[int]$d.head;$last=[int]$d.last
   [void]$ref.Range($ref.Cells.Item(1,1),$ref.Cells.Item($head,$nc)).Copy($s.Range('A1'))
-  if($d.name -eq 'B.5'){$s.UsedRange.UnMerge();$s.UsedRange.ClearContents()}
   for($c=1;$c -le $nc;$c++){
-   $sc=if($d.name -eq 'B.5' -and $c -gt 3){4}else{$c}
-   $s.Columns.Item($c).ColumnWidth=$ref.Columns.Item($sc).ColumnWidth
+   $s.Columns.Item($c).ColumnWidth=$ref.Columns.Item($c).ColumnWidth
   }
   for($r=1;$r -le $head;$r++){$s.Rows.Item($r).RowHeight=$ref.Rows.Item($r).RowHeight}
   if($last -gt $head){
-   $sr=if($d.name -eq 'A.1'){9}else{$head+1}
+   $sr=$head+1
    for($r=$head+1;$r -le $last;$r++){
     $styleRow=$sr
     if($d.style_rows -and $d.style_rows.PSObject.Properties["$r"]){$styleRow=[int]$d.style_rows.PSObject.Properties["$r"].Value}
@@ -87,10 +85,6 @@ try {
    }
    $body=$s.Range($s.Cells.Item($head+1,1),$s.Cells.Item($last,$nc))
    [void]$body.UnMerge();[void]$body.ClearContents()
-  }
-  if($d.name -eq 'B.5'){
-   $expanded=$s.Range($s.Cells.Item(4,4),$s.Cells.Item($last,$nc))
-   $expanded.HorizontalAlignment=-4108;$expanded.VerticalAlignment=-4108;$expanded.WrapText=$true
   }
   foreach($p in $d.cells.PSObject.Properties){
    if($null -eq $p.Value){continue}
