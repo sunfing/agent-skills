@@ -1,0 +1,7 @@
+interface:
+  display_name: "Antigravity Chat Titles"
+  short_description: "Preview and normalize Antigravity conversation titles"
+  default_prompt: "Use antigravity-chat-titles to preview consistent Chinese titles for all visible Antigravity conversations, then wait for my confirmation before renaming them."
+
+policy:
+  allow_implicit_invocation: true

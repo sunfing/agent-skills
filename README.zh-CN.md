@@ -17,6 +17,7 @@
 | [`forestry-survey-summary-tables`](skills/forestry-survey-summary-tables/) | 从内业处理表生成联动的 C.1、A.1 与 B.1—B.7，内置河北费用模板，验证后发布。 | [使用指南](docs/forestry-survey-summary-tables/README.zh-CN.md) |
 | [`forestry-tree-ownership-certificate`](skills/forestry-tree-ownership-certificate/) | 默认读取指定调查表的 A.1，核对后将永久／临时林木权属证明保存到项目报批目录，附对接首页与两栏签章。 | [使用指南](docs/forestry-tree-ownership-certificate/README.zh-CN.md) |
 | [`forestry-meeting-records`](skills/forestry-meeting-records/) | 依据指定林木权属证明制作使用林地会议记录底稿，永久与临时分开、村级与林场分别处理，会议事实留空。 | [使用指南](docs/forestry-meeting-records/README.zh-CN.md) |
+| [`antigravity-chat-titles`](skills/antigravity-chat-titles/) | 基于 `metadata.createTime`，通过本机 `ConversationService` 将 Antigravity 所有项目下的对话预览并统一为 `MMDD｜类型｜主题`；默认二次确认，初始请求明确豁免时可同轮执行。 | [使用指南](docs/antigravity-chat-titles/README.zh-CN.md) |
 | [`codex-chat-titles`](skills/codex-chat-titles/) | 基于 `createdAt`，通过本机 app-server 将 Codex 所有项目下的对话预览并统一为 `MMDD｜类型｜主题`；默认二次确认，初始请求明确豁免时可同轮执行。 | [使用指南](docs/codex-chat-titles/README.zh-CN.md) |
 | [`gpt-image`](skills/gpt-image/) | 通过用户配置的 OpenAI-compatible Image API，使用固定模型 `gpt-image-2` 生成、编辑或一次请求多个位图版本，并支持中转站兼容的 fanout 与参考图格式规范化。 | [使用指南](docs/gpt-image/README.zh-CN.md) |
 
