@@ -17,7 +17,7 @@ from xml.dom import minidom
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REPORT_NAMES = ['C.1', 'A.1'] + [f'B.{i}' for i in range(1, 8)]
+REPORT_NAMES = ['A.1'] + [f'B.{i}' for i in range(1, 8)] + ['C.1']
 INPUT_NAMES = ['原始因子表', '外业调查表', '内业处理表']
 REPLACED_NAMES = set(REPORT_NAMES) | {'现状调查表', '小班明细'} | {str(i) for i in range(1, 8)}
 NS = {'s': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
@@ -365,7 +365,7 @@ REPORT_TITLES = {
     'B.4': '表B.4 项目使用林地按林地保护等级面积统计表',
     'B.5': '表B.5 项目使用林地分森林类别按地类面积统计表',
     'B.6': '表B.6 项目使用重点生态区域林地面积统计表',
-    'B.7': '表B.7 使用林地森林植被恢复费参考测算表',
+    'B.7': '表B.7 项目使用林地森林植被恢复费参考测算表',
 }
 
 
@@ -549,7 +549,7 @@ def build(records,cfg):
     s['formats']=[(f'B6:J{s["last"]}','0.0000;-0.0000;;@')]
     s['formats'] += [(f'{c}6:{c}{s["last"]}','@') for c in ('C','E','G','I')]
     sheets.append(s)
-    sheets.append(build_fee(records,cfg,groups(records),totals))
+    sheets.append(build_fee(ordered,cfg,groups_b,totals))
     status=make_sheet('C.1',38,21)
     status['last']=38
     status['preserve_body']=True
@@ -578,8 +578,8 @@ def build(records,cfg):
     status['cells'].setdefault('A15','1、测算标准：'+HEBEI_BASIS+'。'+HEBEI_NOTE)
     fee_label='参考测算' if cfg['fee']['mode']=='reference' else '测算'
     status['cells']['A19']=(
-        '=IF(ISNUMBER(\'B.7\'!G7),"2、测算结果：'+fee_label+' "&TEXT(\'B.7\'!G7,"0.0000")&"万元","2、测算结果：待核定")')
-    sheets.insert(0,status)
+        '=IF(ISNUMBER(\'B.7\'!D6),"2、测算结果：'+fee_label+' "&TEXT(\'B.7\'!D6,"0.0000")&"万元","2、测算结果：待核定")')
+    sheets.append(status)
     for s in sheets:
         s.setdefault('table_last',s['last'])
         for v in s['cells'].values():
@@ -587,47 +587,52 @@ def build(records,cfg):
     return sheets
 
 
-def build_fee(records,cfg,gs,totals):
-    fee=cfg['fee'];s=make_sheet('B.7',7,13)
-    # The template reserves the merged A2:M2 row for the unit note.
-    # A3 is the first table header and must remain “市”.
+def build_fee(records,cfg,groups_b,totals):
+    fee=cfg['fee'];s=make_sheet('B.7',5,10)
+    # The template reserves the merged A2:J2 row for the unit note.
+    # Rows 3-5 match the standard appendix B single-column hierarchy layout.
     s['cells']['A2']='单位：面积—公顷；基础单价—元/平方米；金额—万元'
     s['cells']['A1']=report_title(cfg,'森林植被恢复费'+('参考测算表' if fee['mode']=='reference' else '测算表'),'B.7')
     if fee['mode']=='not_applicable':
         raise ValueError('fee.mode must be reference or charge; both project natures require vegetation restoration measurement')
-    s['cells'].update({'H3':'乔木林地等（10元类）','K3':'灌木林地等（6元类）','I7':10,'L7':6})
+    s['cells'].update({'E3':'乔木林地等（10元类）','H3':'灌木林地等（6元类）','F6':10,'I6':6})
     # Global project conditions are explicit; forest status remains a live predicate.
     factor=2 if fee['urban_planning_area'] or fee['project_kind']=='经营性' else 1
-    def area_expr(base,band,forests=None):
+    def area_expr(base,band,forests=None,members=None):
         tests=[[('I','乔木林地'),('U','>=0.2')]]+[[('I',c)] for c in ['竹林地','苗圃地','采伐迹地','火烧迹地']] if band==10 else [[('I',c)] for c in ['国家特别规定灌木林地','一般灌木林地','疏林地','未成林造林地']]
-        return '+'.join(totals.formula('area',base+t+([('L',f)] if f else [])) for t in tests for f in (forests if forests is not None else [None])) or '0'
-    labels(s,gs,['计','国有','集体'],7,1)
+        return '+'.join(totals.formula('area',base+t+([('L',f)] if f else []),members) for t in tests for f in (forests if forests is not None else [None])) or '0'
     doubled=[k for k,v in cfg['forest_map'].items() if v in FORESTS[:4]]
-    for i,g in enumerate(gs):
-        for j,o in enumerate(['计','国有','集体']):
-            row=7+3*i+j;base=base_criteria(g,o);totals.put(s,f'F{row}','area',base)
-            s['cells'][f'H{row}']='='+area_expr(base,10);s['cells'][f'K{row}']='='+area_expr(base,6)
-            known='+'.join(totals.formula('area',base+[('L',k)]) for k in cfg['forest_map'])
-            guard=f'AND(ABS(F{row}-H{row}-K{row})<0.00000001,ABS(F{row}-({known}))<0.00000001,ISNUMBER($I$7),ISNUMBER($L$7),$I$7>=0,$L$7>=0)'
-            for band,ac,rate,fc in [(10,'H','I','J'),(6,'K','L','M')]:
-                if row!=7:s['cells'][f'{rate}{row}']=f'=${rate}$7'
-                extra=area_expr(base,band,doubled)
-                s['cells'][f'{fc}{row}']=f'=IF({guard},({ac}{row}+({extra}))*${rate}$7*{factor},"待核定")'
-            s['cells'][f'G{row}']=f'=IF(AND(ISNUMBER(J{row}),ISNUMBER(M{row})),J{row}+M{row},"待核定")'
-            items=[r for r in records if r['admin'][:len(g)]==g and (o=='计' or r['own']==o)]
+    for i,(label,members) in enumerate(groups_b):
+        start=6+i*3
+        merge(s,f'A{start}:A{start+2}',label)
+        for j,owner in enumerate(OWNERS):
+            row=start+j
+            s['cells'][f'B{row}']='小计' if i and j==0 else owner
+            base=[] if j==0 else [('K',owner)]
+            totals.put(s,f'C{row}','area',base,members)
+            s['cells'][f'E{row}']='='+area_expr(base,10,members=members)
+            s['cells'][f'H{row}']='='+area_expr(base,6,members=members)
+            known='+'.join(totals.formula('area',base+[('L',k)],members) for k in cfg['forest_map'])
+            guard=f'AND(ABS(C{row}-E{row}-H{row})<0.00000001,ABS(C{row}-({known}))<0.00000001,ISNUMBER($F$6),ISNUMBER($I$6),$F$6>=0,$I$6>=0)'
+            for band,ac,rate,fc in [(10,'E','F','G'),(6,'H','I','J')]:
+                if row!=6:s['cells'][f'{rate}{row}']=f'=${rate}$6'
+                extra=area_expr(base,band,doubled,members=members)
+                s['cells'][f'{fc}{row}']=f'=IF({guard},({ac}{row}+({extra}))*${rate}$6*{factor},"待核定")'
+            s['cells'][f'D{row}']=f'=IF(AND(ISNUMBER(G{row}),ISNUMBER(J{row})),G{row}+J{row},"待核定")'
+            items=[r for r in members if j==0 or r['own']==owner]
             amount=0;supported=True
             for r in items:
                 lc=r['land_class'];rate=10 if lc in ['竹林地','苗圃地','采伐迹地','火烧迹地'] or lc=='乔木林地' and r['values'][23]>=.2 else 6 if lc in ['国家特别规定灌木林地','一般灌木林地','疏林地','未成林造林地'] else None
                 if rate is None:supported=False;continue
                 amount+=r['area']*rate*factor*(2 if r['forest_category'] in doubled else 1)
-            if supported:s['checks'][f'G{row}']=amount
-    s['table_last']=6+len(gs)*3;s['last']=s['table_last']+8
+            if supported:s['checks'][f'D{row}']=amount
+    s['table_last']=5+len(groups_b)*3;s['last']=s['table_last']+8
     note_start=s['table_last']+1;note_end=note_start+7
-    # Rows 22-29 are reserved for manual completion. Repeat the original
-    # four-row template pattern once, without changing its font properties.
-    merge(s,f'A{note_start}:M{note_end}','')
-    s['style_rows']={str(row):22+((row-note_start)%4) for row in range(note_start,note_end+1)}
-    s['formats']=[(f'F7:M{s["table_last"]}','0.0000;-0.0000;;@'),(f'I7:I{s["table_last"]}','0.00;-0.00;;@'),(f'L7:L{s["table_last"]}','0.00;-0.00;;@')]
+    # Rows after the table are reserved for manual completion. Repeat the
+    # four-row blank template pattern (rows 7-10) once, without changing fonts.
+    merge(s,f'A{note_start}:J{note_end}','')
+    s['style_rows']={str(row):7+((row-note_start)%4) for row in range(note_start,note_end+1)}
+    s['formats']=[(f'C6:J{s["table_last"]}','0.0000;-0.0000;;@'),(f'F6:F{s["table_last"]}','0;-0;;@'),(f'I6:I{s["table_last"]}','0;-0;;@')]
     return s
 
 

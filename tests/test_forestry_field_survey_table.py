@@ -146,10 +146,10 @@ class SurveyTests(unittest.TestCase):
     'B.4':'表B.4 项目使用林地按林地保护等级面积统计表',
     'B.5':'表B.5 项目使用林地分森林类别按地类面积统计表',
     'B.6':'表B.6 项目使用重点生态区域林地面积统计表',
-    'B.7':'表B.7 使用林地森林植被恢复费参考测算表',
+    'B.7':'表B.7 项目使用林地森林植被恢复费参考测算表',
    }
    for sheet in sheets:self.assertEqual(sheet['cells']['A1'],expected[sheet['name']])
-   self.assertEqual(sheets[0]['cells']['A21'],'建设项目使用林地现状调查表（续）')
+   self.assertEqual(next(s for s in sheets if s['name']=='C.1')['cells']['A21'],'建设项目使用林地现状调查表（续）')
  def summary_fixture(self):
   path=ROOT/'skills/forestry-survey-summary-tables/scripts/summary_tables.py'
   spec=importlib.util.spec_from_file_location('summary_review',path)
@@ -198,10 +198,10 @@ class SurveyTests(unittest.TestCase):
   summary,book,cfg=self.summary_fixture();cfg['use_nature']='永久';book['内业处理表']['cells']['AI4']['value']='永久'
   sheets=summary.build(summary.prepare(book,cfg),cfg);fee=next(s for s in sheets if s['name']=='B.7')
   self.assertFalse(any('临时使用林地' in str(value) for value in fee['cells'].values()))
-  self.assertEqual(fee['cells']['A22'],'')
-  self.assertIn('A22:M29',fee['merges'])
-  self.assertEqual(fee['style_rows'],{str(row):22+((row-22)%4) for row in range(22,30)})
-  self.assertEqual(fee['last'],29)
+  self.assertEqual(fee['cells']['A18'],'')
+  self.assertIn('A18:J25',fee['merges'])
+  self.assertEqual(fee['style_rows'],{str(row):7+((row-18)%4) for row in range(18,26)})
+  self.assertEqual(fee['last'],25)
   self.assertIn(str(fee['last']),fee['style_rows'])
 
  def test_summary_manual_continuation_bodies_are_blank(self):
@@ -273,12 +273,12 @@ class SurveyTests(unittest.TestCase):
   self.assertEqual(result['C.1']['checks']['S8'],.4)
   self.assertEqual(result['C.1']['checks']['T8'],.3)
   self.assertEqual(result['C.1']['checks']['D11'],16.47)
-  self.assertIn("'B.7'!G7",result['C.1']['cells']['A19'])
+  self.assertIn("'B.7'!D6",result['C.1']['cells']['A19'])
  def test_summary_layout_uses_template_without_print_settings(self):
   summary,book,cfg=self.summary_fixture();sheets=summary.build(summary.prepare(book,cfg),cfg)
   book['C.1']['cells']['A1']['value']='已核定模板标题'
   summary.report_layout(sheets,book)
-  self.assertEqual(sheets[0]['cells']['A1'],'已核定模板标题')
+  self.assertEqual(next(s for s in sheets if s['name']=='C.1')['cells']['A1'],'已核定模板标题')
   for sheet in sheets:
    for key in ('manual_breaks','print_titles','print_area'):self.assertNotIn(key,sheet)
  def test_summary_restores_column_defaults_with_new_style_indexes(self):
