@@ -13,8 +13,8 @@
   "source": {
     "path": "D:/某项目/调查表.xlsx",
     "sheet": "A.1",
-    "data_rows": [4, 5, 7],
-    "columns": {"id": "A", "area": "H", "stock": "AD", "trees": "AE"},
+    "data_rows": [5, 6, 8],
+    "columns": {"id": "G", "area": "H", "land_class": "I", "stock": "W", "trees": "X"},
     "area_basis": "占用面积，公顷，已核定",
     "stock_basis": "核定地块总蓄积，立方米，已核定",
     "trees_basis": "地块总株数，株，已核定",
@@ -23,7 +23,7 @@
   "groups": [
     {
       "city": "某市", "county": "某县", "township": "某镇", "village": "甲村",
-      "owner": "甲村集体", "kind": "集体", "rows": [4, 5],
+      "owner": "甲村集体", "kind": "集体", "rows": [5, 6],
       "ownership_basis": "用户确认或登记材料的位置",
       "ownership_confirmed": true, "undisputed_confirmed": true,
       "trees_mode": "include",
@@ -31,7 +31,7 @@
     },
     {
       "city": "某市", "county": "某县", "township": "", "village": "某林场",
-      "owner": "某林场", "kind": "国有", "rows": [7],
+      "owner": "某林场", "kind": "国有", "rows": [8],
       "ownership_basis": "已核实材料的位置",
       "ownership_confirmed": true, "undisputed_confirmed": true,
       "trees_mode": "omit", "trees_omit_basis": "本组缺少株数，用户确认省略",
@@ -44,7 +44,8 @@
 ## 映射和分组
 
 - `source.sheet` 省略时默认 `A.1`；显式提供时必须非空，且只能来自用户指定工作表的授权。缺少默认表时报告可用表名并停止，不自动改读其他表。
-- `columns` 指定 Excel 列字母，不猜中文字段。`data_rows` 是已核定的全部地块明细行，必须完整，不包含小计、合计。各组 `rows` 必须恰好覆盖一次，不能重复或遗漏。
+- `columns` 指定 Excel 列字母，不猜中文字段。新版 29 列 `A.1` 第 4 行为全项目总计、第 5 行起为小班明细。`data_rows` 是已核定的全部地块明细行，必须完整，不包含总计、小计、合计。各组 `rows` 必须恰好覆盖一次，不能重复或遗漏。
+- `columns` 可额外配置可选的 `land_class`（现状地类列，如新版 `A.1` 的 `I` 列）。配置后每行地类须非空：非 `乔木林地`（如灌木林地、疏林地、竹林地、迹地、未成林造林地）的空蓄积或空株数按 `0` 计；`乔木林地` 空蓄积或空株数仍报错停止。未配置 `land_class` 时保持全行严格数值校验。
 - Agent 先检查 `A.1` 的实际表头，核对必需字段和单位后再映射；不得凭另一个项目的列位置照搬。不完整或不明确时报告缺项，不从其他表补齐；株数省略仍按下述授权规则处理。
 - Excel COM 以只读、不更新链接、禁用宏的方式读取 XLS/XLSX；编号使用显示文本以保留前导零，数值取 `Value2`。编号列不能出现 `####`。合并单元格、公式错误和空编号／面积／蓄积停止；先人工确认并整理输入，不静默继承上下行。
 - `area_basis`、`stock_basis`、`trees_basis` 是口径记录，不是脚本判定来源真实性的工具。`confirmed` 仅在字段、单位和范围核实后设置。每公顷指标不能填作总量列。

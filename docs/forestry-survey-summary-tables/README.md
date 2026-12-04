@@ -2,7 +2,7 @@
 
 [Skills index](../../README.md) | [简体中文](README.zh-CN.md)
 
-Generate linked `C.1`, `A.1`, and `B.1`–`B.7` reports from finalized `内业处理表` data, including vegetation restoration estimates for permanent and temporary forestland use.
+Generate linked `A.1`, `B.1`–`B.7`, and `C.1` reports from finalized `内业处理表` data, including vegetation restoration estimates for permanent and temporary forestland use.
 
 ## Requirements and installation
 
@@ -31,7 +31,7 @@ The script stages a temporary candidate, checks structure, template formatting, 
 
 Processing stops if the source changes or is locked; it does not force Excel to close. Print areas, pagination, PDF output, and print layout are not checked. Data and formatting verification does not establish print readiness.
 
-The update replaces the old `现状调查表` worksheet with `C.1`. `A.1` retains 29 columns and totals area, parcel stock, and tree counts directly below its column headings. `B.1`–`B.6` follow Appendix B. `B.7` remains the restoration-fee worksheet. Confirm state-owned operating units in the project configuration.
+The update replaces the old `现状调查表` worksheet with `C.1` placed after `B.7`. `A.1` retains 29 columns and totals area, parcel stock, and tree counts directly below its column headings. `B.1`–`B.6` follow Appendix B, and `B.7` uses the same Appendix B single-column hierarchy layout for restoration-fee estimates. Confirm state-owned operating units in the project configuration.
 
 ## Updates and detailed rules
 

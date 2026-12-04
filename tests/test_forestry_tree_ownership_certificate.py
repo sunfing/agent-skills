@@ -91,6 +91,25 @@ class OwnershipTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     m.prepare(config(), rows)
 
+    def test_non_arbor_blank_stock_and_trees_allowed_with_land_class(self):
+        c = config()
+        c['source']['columns']['land_class'] = 'I'
+        rows = [
+            {'row': 4, 'id': '1', 'area': '.1000', 'stock': '1.4', 'trees': 12, 'land_class': '乔木林地'},
+            {'row': 5, 'id': '2', 'area': '.0500', 'stock': '', 'trees': None, 'land_class': '采伐迹地'},
+        ]
+        g = m.prepare(c, rows)[0]
+        self.assertEqual((g['area'], g['stock'], g['trees']), ('0.1500', '1', '12'))
+        # Arbor land with blank stock or blank trees must still fail
+        for field in ('stock', 'trees'):
+            bad = deepcopy(rows); bad[0][field] = ''
+            with self.subTest(arbor_blank=field), self.assertRaises(ValueError):
+                m.prepare(c, bad)
+        # Missing land_class value must fail when land_class column is configured
+        bad_lc = deepcopy(rows); bad_lc[1]['land_class'] = ''
+        with self.assertRaises(ValueError):
+            m.prepare(c, bad_lc)
+
     def test_omit_counts_requires_explicit_basis(self):
         c = config(); c['groups'][0]['trees_mode'] = 'omit'
         with self.assertRaises(ValueError):

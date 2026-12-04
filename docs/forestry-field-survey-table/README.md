@@ -2,9 +2,9 @@
 
 [Skills index](../../README.md) | [简体中文](README.zh-CN.md)
 
-Land-use types follow the confirmed forest-purpose mapping, including energy forest land. Shrub categories use the general shrub label; existing public-benefit classifications are retained without additional authority splits. Unknown codes remain unchanged with an empty derived type. Source stock density is reference only. Post-survey summaries and fees are outside scope. Update through the original installer and preserve project workbooks.
+Land-use types follow the confirmed forest-purpose mapping, including energy forest land (when downstream reporting confirms all such parcels belong to fuelwood forestland, map `能源林林地` to `薪炭林林地` in the summary skill configuration). Shrub categories use the general shrub label; existing public-benefit classifications are retained without additional authority splits. Unknown codes remain unchanged with an empty derived type. Source stock density is reference only. Post-survey summaries and fees are outside scope. Update through the original installer and preserve project workbooks.
 
-Prepare independent 35-column source and 24-column field-observation sheets from `.xls` or `.xlsx`. The clean template is bundled. This skill covers pre-survey preparation only; post-survey status, A.1 and B.1–B.7 sheets are outside scope.
+Prepare independent 35-column source and 24-column field-observation sheets from `.xls` or `.xlsx`. The clean template is bundled. This skill covers pre-survey preparation only; post-survey A.1, B.1–B.7, and C.1 status sheets are outside scope.
 
 ## Requirements and installation
 

@@ -110,8 +110,8 @@ def validate_config(c):
     missing = {'id', 'area', 'stock'} - columns.keys()
     if missing:
         raise ValueError(f'Missing required field mapping in sheet {source["sheet"]}: {", ".join(sorted(missing))}')
-    if set(columns) - {'id', 'area', 'stock', 'trees'}:
-        raise ValueError('Only id, area, stock and optional trees mappings are supported')
+    if set(columns) - {'id', 'area', 'stock', 'trees', 'land_class'}:
+        raise ValueError('Only id, area, stock and optional trees/land_class mappings are supported')
     if any(not isinstance(v, str) or not re.fullmatch(r'[A-Z]{1,3}', v) for v in columns.values()):
         raise ValueError('Use uppercase Excel column letters')
     if any(sum((ord(ch) - 64) * 26 ** i for i, ch in enumerate(reversed(v))) > 16384
@@ -155,6 +155,7 @@ def prepare(c, records):
     by_row = {r['row']: r for r in records}
     if len(by_row) != len(records) or set(by_row) != set(c['source']['data_rows']):
         raise ValueError('Extracted rows differ from confirmed scope')
+    has_land_class = 'land_class' in c['source']['columns']
     ids = []
     for r in records:
         identifier = '' if r.get('id') is None else str(r['id']).strip()
@@ -162,18 +163,30 @@ def prepare(c, records):
             raise ValueError(f'Invalid parcel ID at row {r["row"]}')
         r['id'] = identifier
         ids.append(identifier)
+        if has_land_class:
+            land_class = '' if r.get('land_class') is None else str(r.get('land_class')).strip()
+            if not land_class:
+                raise ValueError(f'Missing land_class at row {r["row"]}')
+            r['land_class'] = land_class
     if len(set(ids)) != len(ids):
         raise ValueError('Duplicate parcel IDs within this project and use nature')
+
+    def row_decimal(r, field):
+        value = r.get(field)
+        if has_land_class and (value is None or (isinstance(value, str) and value.strip() == '')) and r['land_class'] != '乔木林地':
+            return Decimal(0)
+        return decimal(value, f'{field} row {r["row"]}')
+
     certificates = []
     for g in c['groups']:
         selected = [by_row[row] for row in g['rows']]
         area = sum((decimal(r.get('area'), f'area row {r["row"]}') for r in selected), Decimal(0))
         if any(decimal(r.get('area'), 'area') <= 0 for r in selected):
             raise ValueError('Occupied parcel area must be positive')
-        stock = sum((decimal(r.get('stock'), f'stock row {r["row"]}') for r in selected), Decimal(0))
+        stock = sum((row_decimal(r, 'stock') for r in selected), Decimal(0))
         trees = None
         if g['trees_mode'] == 'include':
-            counts = [decimal(r.get('trees'), f'trees row {r["row"]}') for r in selected]
+            counts = [row_decimal(r, 'trees') for r in selected]
             if any(n != n.to_integral_value() for n in counts):
                 raise ValueError('Total tree count must be an integer, never silently rounded')
             trees = str(int(sum(counts)))
