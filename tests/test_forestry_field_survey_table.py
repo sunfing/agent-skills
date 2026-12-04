@@ -146,7 +146,7 @@ class SurveyTests(unittest.TestCase):
     'B.4':'表B.4 项目使用林地按林地保护等级面积统计表',
     'B.5':'表B.5 项目使用林地分森林类别按地类面积统计表',
     'B.6':'表B.6 项目使用重点生态区域林地面积统计表',
-    'B.7':'表B.7 项目使用林地森林植被恢复费参考测算表',
+    'B.7':'表B.7 项目使用林地森林植被恢复费测算表',
    }
    for sheet in sheets:self.assertEqual(sheet['cells']['A1'],expected[sheet['name']])
    self.assertEqual(next(s for s in sheets if s['name']=='C.1')['cells']['A21'],'建设项目使用林地现状调查表（续）')
@@ -198,11 +198,26 @@ class SurveyTests(unittest.TestCase):
   summary,book,cfg=self.summary_fixture();cfg['use_nature']='永久';book['内业处理表']['cells']['AI4']['value']='永久'
   sheets=summary.build(summary.prepare(book,cfg),cfg);fee=next(s for s in sheets if s['name']=='B.7')
   self.assertFalse(any('临时使用林地' in str(value) for value in fee['cells'].values()))
-  self.assertEqual(fee['cells']['A18'],'')
+  self.assertIn('冀财税〔2016〕25号',fee['cells']['A18'])
+  self.assertIn('永久使用林地森林植被恢复费',fee['cells']['A18'])
   self.assertIn('A18:J25',fee['merges'])
   self.assertEqual(fee['style_rows'],{str(row):7+((row-18)%4) for row in range(18,26)})
   self.assertEqual(fee['last'],25)
   self.assertIn(str(fee['last']),fee['style_rows'])
+
+ def test_summary_temporary_fee_is_zero_with_policy_note(self):
+  summary,book,cfg=self.summary_fixture()
+  sheets=summary.build(summary.prepare(book,cfg),cfg)
+  fee=next(s for s in sheets if s['name']=='B.7')
+  status=next(s for s in sheets if s['name']=='C.1')
+  self.assertEqual(fee['cells']['D6'],'=IF(C6>0,0,"")')
+  self.assertEqual(fee['cells']['F6'],'=IF(C6>0,0,"")')
+  self.assertEqual(fee['cells']['I6'],'=IF(C6>0,0,"")')
+  self.assertEqual(fee['checks']['D6'],0)
+  self.assertIn('财税〔2023〕9 号',fee['cells']['A18'])
+  self.assertIn('不征收森林植被恢复费',fee['cells']['A18'])
+  self.assertIn('财税〔2023〕9 号',status['cells']['A15'])
+  self.assertIn('临时使用林地不征收森林植被恢复费',status['cells']['A19'])
 
  def test_summary_manual_continuation_bodies_are_blank(self):
   summary,book,cfg=self.summary_fixture()

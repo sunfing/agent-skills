@@ -109,6 +109,15 @@ HEBEI_BASIS = '财税〔2015〕122号、冀财税〔2016〕25号'
 HEBEI_NOTE = ('河北省参考标准：郁闭度0.2以上乔木林地（含采伐迹地、火烧迹地）、竹林地、苗圃地10元/平方米；'
  '灌木林地、疏林地、未成林造林地6元/平方米。国家级、省级公益林加倍；城市规划区内再加倍；'
  '规划区外经营性项目加倍。B.7 的现行两档表式对宜林地等其他情况显示待核定。')
+TEMP_FEE_NOTE = ('注：本项目属于临时使用林地，依据财税〔2023〕9 号、国家林业和草原局 2023 年第 13 号公告，'
+ '不征收森林植被恢复费；用地单位须按《森林法》第三十八条落实植被与林业生产条件恢复，自行承担恢复工程费用。')
+PERM_FEE_HEADER = (
+ '收费标准：《关于调整森林植被恢复费征收标准的通知》（冀财税〔2016〕25号）\n'
+ '（一）郁闭度0.2以上的乔木林地（含采伐迹地、火烧迹地）、竹林地、苗圃地，每平方米10元；灌木林地、疏林地、未成林造林地，每平方米6元；宜林地，每平方米3元。\n'
+ '（二）国家和省级公益林地，按照（一）款规定征收标准2倍征收。\n'
+ '（三）城市规划区的林地，按照（一）、（二）款规定征收标准2倍征收。\n'
+ '（四）城市规划区外的林地，按占用征收林地建设项目性质实行不同征收标准。属于公共基础设施、公共事业和国防建设项目的，按照（一）、（二）款规定征收标准征收；属于经营性建设项目的，按照（一）、（二）款规定征收标准2倍征收。'
+)
 
 
 def input_columns(sheet):
@@ -365,7 +374,7 @@ REPORT_TITLES = {
     'B.4': '表B.4 项目使用林地按林地保护等级面积统计表',
     'B.5': '表B.5 项目使用林地分森林类别按地类面积统计表',
     'B.6': '表B.6 项目使用重点生态区域林地面积统计表',
-    'B.7': '表B.7 项目使用林地森林植被恢复费参考测算表',
+    'B.7': '表B.7 项目使用林地森林植被恢复费测算表',
 }
 
 
@@ -575,10 +584,15 @@ def build(records,cfg):
                 codes=[code for lc in bucket for code in report_codes(cfg['land_class_map'],lc)]
                 totals.union(status,f'{col(c)}{row}',metric,base,'I',codes)
         status['formats'].append((f'D{start}:U{start+2}',AREA_FORMAT if metric=='area' else VOLUME_FORMAT))
-    status['cells'].setdefault('A15','1、测算标准：'+HEBEI_BASIS+'。'+HEBEI_NOTE)
-    fee_label='参考测算' if cfg['fee']['mode']=='reference' else '测算'
-    status['cells']['A19']=(
-        '=IF(ISNUMBER(\'B.7\'!D6),"2、测算结果：'+fee_label+' "&TEXT(\'B.7\'!D6,"0.0000")&"万元","2、测算结果：待核定")')
+    if cfg['use_nature']=='临时':
+        status['cells'].setdefault('A15','1、测算标准：'+TEMP_FEE_NOTE.removeprefix('注：'))
+        status['cells']['A19']=(
+            '=IF(ISNUMBER(\'B.7\'!D6),"2、测算结果："&TEXT(\'B.7\'!D6,"0")&"万元（临时使用林地不征收森林植被恢复费）","2、测算结果：待核定")')
+    else:
+        status['cells'].setdefault('A15','1、测算标准：'+HEBEI_BASIS+'。'+HEBEI_NOTE)
+        fee_label='参考测算' if cfg['fee']['mode']=='reference' else '测算'
+        status['cells']['A19']=(
+            '=IF(ISNUMBER(\'B.7\'!D6),"2、测算结果：'+fee_label+' "&TEXT(\'B.7\'!D6,"0.0000")&"万元","2、测算结果：待核定")')
     sheets.append(status)
     for s in sheets:
         s.setdefault('table_last',s['last'])
@@ -589,13 +603,16 @@ def build(records,cfg):
 
 def build_fee(records,cfg,groups_b,totals):
     fee=cfg['fee'];s=make_sheet('B.7',5,10)
+    is_temp=cfg['use_nature']=='临时'
     # The template reserves the merged A2:J2 row for the unit note.
     # Rows 3-5 match the standard appendix B single-column hierarchy layout.
     s['cells']['A2']='单位：面积—公顷；基础单价—元/平方米；金额—万元'
-    s['cells']['A1']=report_title(cfg,'森林植被恢复费'+('参考测算表' if fee['mode']=='reference' else '测算表'),'B.7')
+    s['cells']['A1']=report_title(cfg,'B.7')
     if fee['mode']=='not_applicable':
         raise ValueError('fee.mode must be reference or charge; both project natures require vegetation restoration measurement')
-    s['cells'].update({'E3':'乔木林地等（10元类）','H3':'灌木林地等（6元类）','F6':10,'I6':6})
+    s['cells'].update({'E3':'乔木林地等（10元类）','H3':'灌木林地等（6元类）'})
+    if not is_temp:
+        s['cells'].update({'F6':10,'I6':6})
     # Global project conditions are explicit; forest status remains a live predicate.
     factor=2 if fee['urban_planning_area'] or fee['project_kind']=='经营性' else 1
     def area_expr(base,band,forests=None,members=None):
@@ -612,27 +629,52 @@ def build_fee(records,cfg,groups_b,totals):
             totals.put(s,f'C{row}','area',base,members)
             s['cells'][f'E{row}']='='+area_expr(base,10,members=members)
             s['cells'][f'H{row}']='='+area_expr(base,6,members=members)
-            known='+'.join(totals.formula('area',base+[('L',k)],members) for k in cfg['forest_map'])
-            guard=f'AND(ABS(C{row}-E{row}-H{row})<0.00000001,ABS(C{row}-({known}))<0.00000001,ISNUMBER($F$6),ISNUMBER($I$6),$F$6>=0,$I$6>=0)'
-            for band,ac,rate,fc in [(10,'E','F','G'),(6,'H','I','J')]:
-                if row!=6:s['cells'][f'{rate}{row}']=f'=${rate}$6'
-                extra=area_expr(base,band,doubled,members=members)
-                s['cells'][f'{fc}{row}']=f'=IF({guard},({ac}{row}+({extra}))*${rate}$6*{factor},"待核定")'
-            s['cells'][f'D{row}']=f'=IF(AND(ISNUMBER(G{row}),ISNUMBER(J{row})),G{row}+J{row},"待核定")'
             items=[r for r in members if j==0 or r['own']==owner]
-            amount=0;supported=True
-            for r in items:
-                lc=r['land_class'];rate=10 if lc in ['竹林地','苗圃地','采伐迹地','火烧迹地'] or lc=='乔木林地' and r['values'][23]>=.2 else 6 if lc in ['国家特别规定灌木林地','一般灌木林地','疏林地','未成林造林地'] else None
-                if rate is None:supported=False;continue
-                amount+=r['area']*rate*factor*(2 if r['forest_category'] in doubled else 1)
-            if supported:s['checks'][f'D{row}']=amount
+            if is_temp:
+                for col_letter in ('D','F','G','I','J'):
+                    s['cells'][f'{col_letter}{row}']=f'=IF(C{row}>0,0,"")'
+                if items:
+                    s['checks'][f'D{row}']=0
+            else:
+                known='+'.join(totals.formula('area',base+[('L',k)],members) for k in cfg['forest_map'])
+                guard=f'AND(ABS(C{row}-E{row}-H{row})<0.00000001,ABS(C{row}-({known}))<0.00000001,ISNUMBER($F$6),ISNUMBER($I$6),$F$6>=0,$I$6>=0)'
+                for band,ac,rate,fc in [(10,'E','F','G'),(6,'H','I','J')]:
+                    if row!=6:s['cells'][f'{rate}{row}']=f'=${rate}$6'
+                    extra=area_expr(base,band,doubled,members=members)
+                    s['cells'][f'{fc}{row}']=f'=IF({guard},({ac}{row}+({extra}))*${rate}$6*{factor},"待核定")'
+                s['cells'][f'D{row}']=f'=IF(AND(ISNUMBER(G{row}),ISNUMBER(J{row})),G{row}+J{row},"待核定")'
+                amount=0;supported=True
+                for r in items:
+                    lc=r['land_class'];rate=10 if lc in ['竹林地','苗圃地','采伐迹地','火烧迹地'] or lc=='乔木林地' and r['values'][23]>=.2 else 6 if lc in ['国家特别规定灌木林地','一般灌木林地','疏林地','未成林造林地'] else None
+                    if rate is None:supported=False;continue
+                    amount+=r['area']*rate*factor*(2 if r['forest_category'] in doubled else 1)
+                if supported:s['checks'][f'D{row}']=amount
     s['table_last']=5+len(groups_b)*3;s['last']=s['table_last']+8
     note_start=s['table_last']+1;note_end=note_start+7
-    # Rows after the table are reserved for manual completion. Repeat the
-    # four-row blank template pattern (rows 7-10) once, without changing fonts.
-    merge(s,f'A{note_start}:J{note_end}','')
+    if is_temp:
+        note_text=TEMP_FEE_NOTE
+    else:
+        area_scope='城市规划区内' if fee['urban_planning_area'] else '城市规划区外'
+        mode_text='参考测算，不作为应缴金额' if fee['mode']=='reference' else '测算'
+        note_text=(
+            f'{PERM_FEE_HEADER}\n'
+            f'本表用于永久使用林地森林植被恢复费{mode_text}，当前按{area_scope}{fee["project_kind"]}项目适用标准测算。'
+            '标准列总计行为本表单价，适用政策或项目条件变化时应重新核定；未覆盖的地类或森林类别显示“待核定”。'
+        )
+    merge(s,f'A{note_start}:J{note_end}',note_text)
+    s['alignments'].append([f'A{note_start}:J{note_end}','left','top'])
     s['style_rows']={str(row):7+((row-note_start)%4) for row in range(note_start,note_end+1)}
-    s['formats']=[(f'C6:J{s["table_last"]}','0.0000;-0.0000;;@'),(f'F6:F{s["table_last"]}','0;-0;;@'),(f'I6:I{s["table_last"]}','0;-0;;@')]
+    if is_temp:
+        s['formats']=[
+            (f'C6:C{s["table_last"]}','0.0000;-0.0000;;@'),
+            (f'E6:E{s["table_last"]}','0.0000;-0.0000;;@'),
+            (f'H6:H{s["table_last"]}','0.0000;-0.0000;;@'),
+            (f'D6:D{s["table_last"]}','0'),
+            (f'F6:G{s["table_last"]}','0'),
+            (f'I6:J{s["table_last"]}','0'),
+        ]
+    else:
+        s['formats']=[(f'C6:J{s["table_last"]}','0.0000;-0.0000;;@'),(f'F6:F{s["table_last"]}','0;-0;;@'),(f'I6:I{s["table_last"]}','0;-0;;@')]
     return s
 
 
